@@ -55,3 +55,56 @@ body {
   background: rgb(0 0 0 / 40%);
   cursor: pointer;
 }
+
+.loading-screen {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse at center, #2a2f1d 0%, #0c0e08 75%);
+  z-index: 100;
+  transition: opacity 0.7s ease;
+}
+
+.loading-screen.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.loading-inner {
+  width: min(520px, 80vw);
+  text-align: center;
+}
+
+.loading-title {
+  font-size: 54px;
+  letter-spacing: 0.3em;
+  color: var(--sand);
+  text-shadow: 0 2px 0 #000;
+}
+
+.loading-sub {
+  margin: 8px 0 28px;
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  color: #a8a283;
+}
+
+.loading-bar {
+  height: 6px;
+  background: rgb(255 255 255 / 10%);
+  border: 1px solid rgb(216 199 154 / 35%);
+}
+
+.loading-fill {
+  height: 100%;
+  width: 0;
+  background: var(--sand);
+  transition: width 0.25s ease;
+}
+
+.loading-label {
+  margin-top: 10px;
+  font-size: 12px;
+  color: #8f8a70;
+}

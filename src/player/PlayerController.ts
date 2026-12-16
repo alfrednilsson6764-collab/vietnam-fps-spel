@@ -9,8 +9,8 @@ export type Stance = 'stand' | 'crouch' | 'prone';
 export interface GroundQuery {
   /** Water depth above the ground at (x, z); 0 when dry. */
   waterDepth(x: number, z: number): number;
-  /** Surface type of the ground at (x, z). */
-  surfaceAt(x: number, z: number): SurfaceType;
+  /** Surface type of the ground at (x, z); `y` (feet height) allows detecting floors above the terrain. */
+  surfaceAt(x: number, z: number, y?: number): SurfaceType;
 }
 
 interface StanceShape {
@@ -112,6 +112,7 @@ export class PlayerController {
     this.position.copy(p);
     this.velocity.set(0, 0, 0);
     this.syncCollider();
+    this.surface = this.ground.waterDepth(p.x, p.z) > 0.05 ? 'water' : this.ground.surfaceAt(p.x, p.z, p.y);
   }
 
   update(dt: number, input: Input, yaw: number): void {
@@ -280,7 +281,7 @@ export class PlayerController {
     const stride = this.sprinting ? 2.1 : this.stance === 'stand' ? 1.55 : this.stance === 'crouch' ? 1.0 : 0.7;
     if (this.stepDistance >= stride) {
       this.stepDistance -= stride;
-      const surface: SurfaceType = water > 0.05 ? 'water' : this.ground.surfaceAt(this.position.x, this.position.z);
+      const surface: SurfaceType = water > 0.05 ? 'water' : this.ground.surfaceAt(this.position.x, this.position.z, this.position.y);
       this.surface = surface;
       const base = this.sprinting ? 1 : this.stance === 'stand' ? 0.65 : this.stance === 'crouch' ? 0.35 : 0.18;
       this.onStep?.({ surface, intensity: base, position: this.position.clone() });
