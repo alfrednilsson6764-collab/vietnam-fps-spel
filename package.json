@@ -1,0 +1,31 @@
+{
+  "name": "vietnam-fps-spel",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Förstapersonsskjutspel i webbläsaren, Vietnam 1968 (påhittade uppdrag).",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.21.0",
+    "@recast-navigation/three": "^0.44.0",
+    "n8ao": "^2.1.1",
+    "postprocessing": "^6.39.6",
+    "recast-navigation": "^0.44.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/three": "^0.187.0",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.76.0",
+    "vite": "^8.4.4"
+  }
+}

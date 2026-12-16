@@ -1,0 +1,57 @@
+:root {
+  --olive: #4b5a2c;
+  --sand: #d8c79a;
+  --ink: #141611;
+  --paper: #e9e2cc;
+  --red: #b0372b;
+  font-family: 'Courier New', ui-monospace, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #0d0f0a;
+  color: var(--paper);
+}
+
+#app {
+  position: fixed;
+  inset: 0;
+}
+
+#game-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.debug-overlay {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 6px 8px;
+  background: rgb(0 0 0 / 55%);
+  color: #b8f08c;
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: pre;
+  pointer-events: none;
+  z-index: 50;
+}
+
+.click-to-play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 28px;
+  letter-spacing: 0.1em;
+  background: rgb(0 0 0 / 40%);
+  cursor: pointer;
+}
