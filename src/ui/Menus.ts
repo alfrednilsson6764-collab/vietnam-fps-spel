@@ -46,7 +46,7 @@ const CONTROLS: [string, string][] = [
   ['W A S D', 'Gå'],
   ['Shift', 'Springa'],
   ['Mellanslag', 'Hoppa'],
-  ['C / Ctrl', 'Huka (växla)'],
+  ['C', 'Huka (växla)'],
   ['Z', 'Ligga ned (växla)'],
   ['Q / E', 'Luta åt vänster / höger'],
   ['Vänster musknapp', 'Skjut'],

@@ -32,7 +32,8 @@ const DEFAULT_BINDINGS: Record<Action, string[]> = {
   right: ['KeyD', 'ArrowRight'],
   jump: ['Space'],
   sprint: ['ShiftLeft', 'ShiftRight'],
-  crouch: ['KeyC', 'ControlLeft'],
+  // Not Ctrl: Ctrl+W would close the browser tab while walking.
+  crouch: ['KeyC'],
   prone: ['KeyZ'],
   leanLeft: ['KeyQ'],
   leanRight: ['KeyE'],

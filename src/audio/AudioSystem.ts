@@ -96,6 +96,16 @@ export class AudioSystem {
     };
     window.addEventListener('pointerdown', resume, true);
     window.addEventListener('keydown', resume, true);
+    // Silence the jungle while the tab is hidden.
+    let wasRunning = false;
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        wasRunning = ctx.state === 'running';
+        if (wasRunning) void ctx.suspend();
+      } else if (wasRunning) {
+        void ctx.resume();
+      }
+    });
   }
 
   /** Call from a user gesture (menu buttons) to make sure sound starts. */
