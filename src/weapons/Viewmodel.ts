@@ -19,7 +19,7 @@ import {
   Vector3,
 } from 'three';
 import { clamp, damp, smoothstep } from '../core/math';
-import type { RecoilDef, WeaponId } from './weaponConfig';
+import { type RecoilDef, type WeaponId, WEAPONS } from './weaponConfig';
 import { buildWeaponModel, type ViewMaterialKey, type WeaponModel } from './WeaponModels';
 import type { MeshStandardMaterial } from 'three';
 
@@ -41,10 +41,14 @@ export interface ViewmodelState {
   reloadEmpty: boolean;
   /** Tube magazine: progress of the current shell insertion (null when not inserting). */
   shellInsert: number | null;
-  /** Pump / slide cycle progress 0..1 (null when idle). */
+  /** Pump cycle progress 0..1 (null when idle). */
   cycle: number | null;
-  /** Pistol slide locked back on an empty magazine. */
+  /** Slide / bolt carrier cycle progress 0..1 (null when idle). */
+  bolt: number | null;
+  /** Slide or bolt locked back on an empty magazine. */
   slideLocked: boolean;
+  /** Nothing chambered (hides the B40 rocket). */
+  magEmpty: boolean;
   /** Grenade throw progress 0..1 (null when not throwing). */
   throwing: number | null;
   /** 0..1 how close the muzzle is to a wall. */
@@ -111,11 +115,8 @@ function sideFlashTexture(): Texture {
 
 const tmpV = new Vector3();
 const tmpA = new Vector3();
+const tmpB = new Vector3();
 const tmpQ = new Quaternion();
-
-/** Magazine reload geometry in weapon space: bottom of the seated magazine, its z and drop depth. */
-const MAG_M16 = { bottom: -0.155, z: -0.06, drop: 0.22 };
-const MAG_PISTOL = { bottom: -0.1, z: 0.03, drop: 0.16 };
 
 /**
  * Animates the first-person weapon in its own scene: hip/ADS poses, sway, bob, recoil springs,
@@ -368,8 +369,6 @@ export class Viewmodel {
   }
 
   private animateParts(m: WeaponModel, id: WeaponId, s: ViewmodelState, ads: number): void {
-    const pos = this.holder.position;
-    const rot = this.holder.rotation;
     const left = m.leftArm;
     left.position.copy(this.leftArmRest);
     left.rotation.copy(this.leftArmRestRot);
@@ -383,144 +382,240 @@ export class Viewmodel {
       part.position.copy(r.p);
       part.rotation.copy(r.r);
     }
-
     const t = s.reload;
-    if (t !== null && (id === 'm16' || id === 'm1911' || id === 'm60')) {
-      const tilt = smoothstep(0, 0.12, t) * (1 - smoothstep(0.86, 1, t));
-      if (id === 'm60') {
-        // Roll the gun to show the feed tray, lift the cover, lay in a new belt.
-        rot.z += 0.3 * tilt;
-        rot.x += 0.15 * tilt;
-        pos.x -= 0.04 * tilt;
-        pos.y += 0.03 * tilt;
-        const cover = m.parts.cover as Object3D;
-        const open = smoothstep(0.08, 0.2, t) * (1 - smoothstep(0.7, 0.82, t));
-        cover.rotation.x = -1.1 * open;
-        const belt = m.parts.belt as Object3D;
-        belt.visible = t < 0.3 || t > 0.58;
-        // Left hand fetches a new belt and lays it on the feed tray.
-        const away = smoothstep(0.22, 0.32, t) * (1 - smoothstep(0.5, 0.62, t));
-        left.position.y -= 0.25 * away;
-        left.position.x -= 0.1 * away;
-        const toFeed = smoothstep(0.55, 0.65, t) * (1 - smoothstep(0.75, 0.85, t));
-        left.position.lerp(tmpV.set(-0.05, 0.06, -0.12), toFeed * 0.8);
-      } else {
-        // Cant the weapon clockwise so the magazine well turns towards the support hand.
-        rot.z -= 0.5 * tilt;
-        rot.y -= 0.18 * tilt;
-        rot.x += 0.3 * tilt;
-        pos.x -= 0.07 * tilt;
-        pos.y += 0.07 * tilt;
-        pos.z += 0.02 * tilt;
-        const mag = m.parts.mag as Object3D;
-        const spec = id === 'm16' ? MAG_M16 : MAG_PISTOL;
-        // Old magazine drops out, a new one is brought up from below and seated.
-        const drop = smoothstep(0.12, 0.3, t);
-        const insert = smoothstep(0.52, 0.74, t);
-        const magY = t < 0.4 ? -spec.drop * drop * drop : -spec.drop * (1 - insert);
-        mag.position.y += magY;
-        mag.visible = !(t > 0.3 && t < 0.4);
-        // Hand path: rest -> down out of view -> under the new magazine -> back to rest.
-        const k1 = smoothstep(0.12, 0.3, t);
-        const k2 = smoothstep(0.36, 0.5, t);
-        const k3 = smoothstep(0.78, 0.92, t);
-        const hand = tmpV.copy(this.leftArmRest).lerp(tmpA.set(spec.z - 0.04, -0.4, spec.z), k1);
-        hand.lerp(tmpA.set(0, spec.bottom + magY - 0.02, spec.z), k2);
-        hand.lerp(this.leftArmRest, k3);
-        left.position.copy(hand);
-        if (s.reloadEmpty && m.parts.slide) {
-          const slide = m.parts.slide;
-          slide.position.z += 0.03 * (1 - smoothstep(0.84, 0.9, t));
-        }
-        if (s.reloadEmpty && id === 'm16') {
-          // Bolt release slap.
-          const slap = smoothstep(0.82, 0.86, t) * (1 - smoothstep(0.86, 0.92, t));
-          left.position.lerp(tmpA.set(-0.03, 0.04, -0.02), slap);
-          rot.z -= 0.04 * slap;
-        }
-      }
+    const bolt = m.parts.slide ?? m.parts.bolt;
+
+    switch (m.reload) {
+      case 'mag':
+        if (t !== null) this.animateMagReload(m, id, s, t, bolt);
+        break;
+      case 'belt':
+        if (t !== null) this.animateBeltReload(m, t);
+        break;
+      case 'clip':
+        if (t !== null) this.animateClipReload(m, s, t, bolt);
+        break;
+      case 'rocket':
+        this.animateRocket(m, s, t);
+        break;
+      case 'break':
+        this.animateBreak(m, t, ads);
+        break;
+      case 'tube':
+        this.animateTube(m, s, t);
+        break;
+      case 'none':
+        if (s.throwing !== null) this.animateThrow(m, s.throwing);
+        break;
     }
 
-    if (id === 'm79') {
-      const leaf = m.parts.leaf as Object3D;
-      leaf.rotation.x = -1.45 * (1 - ads);
-      if (t !== null) {
-        // Break open: stock down, muzzle drops, the breech rises towards the eye.
-        const tilt = smoothstep(0, 0.15, t) * (1 - smoothstep(0.85, 1, t));
-        rot.x += 0.3 * tilt;
-        rot.z -= 0.25 * tilt;
-        pos.x -= 0.05 * tilt;
-        pos.y += 0.05 * tilt;
-        const open = smoothstep(0.05, 0.2, t) * (1 - smoothstep(0.75, 0.88, t));
-        const barrel = m.parts.barrel as Object3D;
-        barrel.rotation.x = -0.75 * open;
-        const shell = m.parts.shell as Object3D;
-        // Spent case pulled out (0.2-0.35), new round pushed in (0.45-0.7), in barrel space.
-        const out = smoothstep(0.2, 0.35, t);
-        const inn = smoothstep(0.45, 0.7, t);
-        shell.visible = (t > 0.18 && t < 0.38) || (t > 0.42 && t < 0.72);
-        if (t < 0.4) shell.position.set(0, 0.03 + 0.06 * out * out, -0.05 + 0.13 * out);
-        else shell.position.set(0, 0.03 - 0.05 * (1 - inn) * (1 - inn), -0.05 + 0.12 * (1 - inn));
-        shell.rotation.set(0, 0, 0);
-        barrel.updateMatrix();
-        const target = tmpV.copy(shell.position).applyMatrix4(barrel.matrix).add(tmpA.set(-0.03, -0.035, 0.03));
-        left.position.lerp(target, smoothstep(0.15, 0.3, t) * (1 - smoothstep(0.72, 0.85, t)));
-      }
+    // Slide / bolt carrier: locked back on an empty magazine, cycling with every shot.
+    if (bolt && m.boltTravel > 0 && t === null) {
+      if (s.slideLocked) bolt.position.z += m.boltTravel;
+      else if (s.bolt !== null) bolt.position.z += m.boltTravel * Math.sin(clamp(s.bolt, 0, 1) * Math.PI);
     }
+  }
 
-    if (id === 'ithaca') {
-      const pump = m.parts.pump as Object3D;
-      if (s.cycle !== null) {
-        const p = Math.sin(clamp(s.cycle, 0, 1) * Math.PI);
-        pump.position.z += 0.075 * p;
-        left.position.z += 0.075 * p;
-        rot.x += 0.03 * p;
-      }
-      if (t !== null) {
-        // For the tube magazine `reload` is a 0..1 blend into the loading pose.
-        const tilt = smoothstep(0, 1, t);
-        rot.z += 0.55 * tilt;
-        rot.x += 0.08 * tilt;
-        pos.y += 0.015 * tilt;
-        const shell = m.parts.shell as Object3D;
-        const si = s.shellInsert;
-        if (si !== null) {
-          shell.visible = si > 0.05 && si < 0.75;
-          const up = smoothstep(0.1, 0.45, si);
-          const push = smoothstep(0.45, 0.72, si);
-          shell.position.set(0, -0.11 + up * 0.085, -0.02 - push * 0.07);
-          left.position.lerp(tmpV.set(-0.005, shell.position.y - 0.035, shell.position.z + 0.03), 0.9 * (1 - smoothstep(0.75, 1, si)));
-        } else {
-          shell.visible = false;
-        }
-      }
+  /** Detachable magazine: cant the weapon, drop the old magazine, bring up and seat a new one. */
+  private animateMagReload(m: WeaponModel, id: WeaponId, s: ViewmodelState, t: number, bolt: Object3D | undefined): void {
+    const pos = this.holder.position;
+    const rot = this.holder.rotation;
+    const left = m.leftArm;
+    const spec = m.mag ?? { bottom: -0.15, z: -0.06, drop: 0.2 };
+    const tilt = smoothstep(0, 0.12, t) * (1 - smoothstep(0.86, 1, t));
+    // Cant the weapon clockwise so the magazine well turns towards the support hand.
+    rot.z -= 0.5 * tilt;
+    rot.y -= 0.18 * tilt;
+    rot.x += 0.3 * tilt;
+    pos.x -= 0.07 * tilt;
+    pos.y += 0.07 * tilt;
+    pos.z += 0.02 * tilt;
+    const mag = m.parts.mag as Object3D;
+    const drop = smoothstep(0.12, 0.3, t);
+    const insert = smoothstep(0.52, 0.74, t);
+    const magY = t < 0.4 ? -spec.drop * drop * drop : -spec.drop * (1 - insert);
+    mag.position.y += magY;
+    mag.visible = !(t > 0.3 && t < 0.4);
+    // Hand path: rest -> down out of view -> under the new magazine -> back to rest.
+    const k1 = smoothstep(0.12, 0.3, t);
+    const k2 = smoothstep(0.36, 0.5, t);
+    const k3 = smoothstep(0.78, 0.92, t);
+    const hand = tmpV.copy(this.leftArmRest).lerp(tmpA.set(spec.z - 0.04, -0.4, spec.z), k1);
+    hand.lerp(tmpA.set(0, spec.bottom + magY - 0.02, spec.z), k2);
+    hand.lerp(this.leftArmRest, k3);
+    left.position.copy(hand);
+    if (!s.reloadEmpty || !bolt || m.boltTravel <= 0) return;
+    if (WEAPONS[id].lockOpen) {
+      // Locked back until the new magazine is in, then released.
+      bolt.position.z += m.boltTravel * (1 - smoothstep(0.84, 0.9, t));
+    } else {
+      // Charging handle racked at the end.
+      bolt.position.z += m.boltTravel * smoothstep(0.78, 0.84, t) * (1 - smoothstep(0.86, 0.9, t));
     }
-
-    if (id === 'm1911' && m.parts.slide) {
-      const slide = m.parts.slide;
-      if (s.slideLocked && t === null) slide.position.z += 0.03;
-      else if (s.cycle !== null) slide.position.z += 0.032 * Math.sin(clamp(s.cycle, 0, 1) * Math.PI);
+    if (id === 'm16') {
+      // Bolt release slap.
+      const slap = smoothstep(0.82, 0.86, t) * (1 - smoothstep(0.86, 0.92, t));
+      left.position.lerp(tmpA.set(-0.03, 0.04, -0.02), slap);
+      rot.z -= 0.04 * slap;
     }
+  }
 
-    if (id === 'grenade' && s.throwing !== null) {
-      const tt = s.throwing;
-      const g = m.parts.grenade as Object3D;
-      // Raise the grenade into view, wind up past the shoulder, throw forward and follow through.
-      const raise = smoothstep(0, 0.22, tt);
-      const wind = smoothstep(0.25, 0.42, tt);
-      const swing = smoothstep(0.43, 0.56, tt);
-      const after = smoothstep(0.6, 1, tt);
-      pos.set(0.13 - 0.04 * raise, -0.24 + 0.14 * raise, -0.3);
-      pos.x += 0.15 * wind;
-      pos.y += 0.1 * wind;
-      pos.z += 0.08 * wind;
-      pos.x += -0.2 * swing;
-      pos.y += -0.06 * swing;
-      pos.z += -0.3 * swing;
-      pos.y -= 0.35 * after;
-      rot.set(-0.1 + 0.2 * raise + 0.7 * wind - 1.5 * swing, 0.15 * wind, 0.25 * wind - 0.2 * swing, 'YXZ');
-      g.visible = tt < 0.5;
+  /** Belt-fed: roll the gun to show the feed tray, lift the cover, lay in a new belt. */
+  private animateBeltReload(m: WeaponModel, t: number): void {
+    const pos = this.holder.position;
+    const rot = this.holder.rotation;
+    const left = m.leftArm;
+    const tilt = smoothstep(0, 0.12, t) * (1 - smoothstep(0.86, 1, t));
+    rot.z += 0.3 * tilt;
+    rot.x += 0.15 * tilt;
+    pos.x -= 0.04 * tilt;
+    pos.y += 0.03 * tilt;
+    const cover = m.parts.cover as Object3D;
+    const open = smoothstep(0.08, 0.2, t) * (1 - smoothstep(0.7, 0.82, t));
+    cover.rotation.x = -1.1 * open;
+    const belt = m.parts.belt as Object3D;
+    belt.visible = t < 0.3 || t > 0.58;
+    // Left hand fetches a new belt and lays it on the feed tray.
+    const away = smoothstep(0.22, 0.32, t) * (1 - smoothstep(0.5, 0.62, t));
+    left.position.y -= 0.25 * away;
+    left.position.x -= 0.1 * away;
+    const toFeed = smoothstep(0.55, 0.65, t) * (1 - smoothstep(0.75, 0.85, t));
+    const c = this.rest(cover).p;
+    left.position.lerp(tmpV.set(c.x - 0.05, c.y - 0.008, c.z + 0.07), toFeed * 0.8);
+  }
+
+  /** Stripper clip: open the bolt, push ten rounds down from a clip, release the bolt. */
+  private animateClipReload(m: WeaponModel, s: ViewmodelState, t: number, bolt: Object3D | undefined): void {
+    const pos = this.holder.position;
+    const rot = this.holder.rotation;
+    const left = m.leftArm;
+    const tilt = smoothstep(0, 0.12, t) * (1 - smoothstep(0.86, 1, t));
+    rot.z += 0.35 * tilt;
+    rot.x += 0.12 * tilt;
+    pos.x -= 0.035 * tilt;
+    pos.y += 0.035 * tilt;
+    const open = (s.reloadEmpty ? 1 : smoothstep(0.06, 0.18, t)) * (1 - smoothstep(0.82, 0.88, t));
+    if (bolt) bolt.position.z += m.boltTravel * open;
+    const clip = m.parts.clip as Object3D;
+    const restClip = this.rest(clip).p;
+    const up = smoothstep(0.3, 0.45, t);
+    const push = smoothstep(0.47, 0.62, t);
+    clip.visible = t > 0.3 && t < 0.66;
+    clip.position.copy(restClip);
+    clip.position.y += -0.3 * (1 - up) - 0.028 * push;
+    clip.position.z += 0.06 * (1 - up);
+    // Hand: to the bolt handle, down for a clip, presses the rounds in, back to the bolt, rest.
+    const handle = tmpA.set(0.035, 0.05, -0.045 + m.boltTravel);
+    const hand = tmpV.copy(this.leftArmRest);
+    if (bolt) hand.lerp(handle, smoothstep(0.03, 0.12, t) * (1 - smoothstep(0.2, 0.3, t)));
+    const atClip = smoothstep(0.24, 0.32, t) * (1 - smoothstep(0.62, 0.7, t));
+    hand.lerp(tmpB.set(clip.position.x - 0.01, clip.position.y + 0.075, clip.position.z - 0.02), atClip);
+    if (bolt) hand.lerp(handle, smoothstep(0.7, 0.78, t) * (1 - smoothstep(0.86, 0.94, t)));
+    left.position.copy(hand);
+  }
+
+  /** B40: the rocket is pushed into the muzzle from the front. */
+  private animateRocket(m: WeaponModel, s: ViewmodelState, t: number | null): void {
+    const rocket = m.parts.rocket as Object3D;
+    rocket.visible = !s.magEmpty || (t !== null && t > 0.22);
+    if (t === null) return;
+    const pos = this.holder.position;
+    const rot = this.holder.rotation;
+    const tilt = smoothstep(0, 0.15, t) * (1 - smoothstep(0.85, 1, t));
+    rot.x -= 0.3 * tilt;
+    rot.z -= 0.25 * tilt;
+    rot.y += 0.2 * tilt;
+    pos.y += 0.05 * tilt;
+    pos.z += 0.1 * tilt;
+    pos.x -= 0.05 * tilt;
+    const bring = smoothstep(0.22, 0.48, t);
+    const push = smoothstep(0.5, 0.7, t);
+    rocket.position.y -= 0.28 * (1 - bring);
+    rocket.position.z -= 0.08 * (1 - bring) + 0.1 * (1 - push);
+    const hand = tmpV.copy(this.leftArmRest);
+    hand.lerp(tmpA.set(-0.05, -0.35, -0.3), smoothstep(0.1, 0.22, t) * (1 - bring));
+    hand.lerp(tmpA.copy(rocket.position).add(tmpB.set(-0.035, -0.05, 0.03)), bring * (1 - smoothstep(0.74, 0.88, t)));
+    m.leftArm.position.copy(hand);
+  }
+
+  /** M79: leaf sight raised when aiming; breaks open to swap the round. */
+  private animateBreak(m: WeaponModel, t: number | null, ads: number): void {
+    const leaf = m.parts.leaf;
+    if (leaf) leaf.rotation.x = -1.45 * (1 - ads);
+    if (t === null) return;
+    const pos = this.holder.position;
+    const rot = this.holder.rotation;
+    // Break open: stock down, muzzle drops, the breech rises towards the eye.
+    const tilt = smoothstep(0, 0.15, t) * (1 - smoothstep(0.85, 1, t));
+    rot.x += 0.3 * tilt;
+    rot.z -= 0.25 * tilt;
+    pos.x -= 0.05 * tilt;
+    pos.y += 0.05 * tilt;
+    const open = smoothstep(0.05, 0.2, t) * (1 - smoothstep(0.75, 0.88, t));
+    const barrel = m.parts.barrel as Object3D;
+    barrel.rotation.x = -0.75 * open;
+    const shell = m.parts.shell as Object3D;
+    // Spent case pulled out (0.2-0.35), new round pushed in (0.45-0.7), in barrel space.
+    const out = smoothstep(0.2, 0.35, t);
+    const inn = smoothstep(0.45, 0.7, t);
+    shell.visible = (t > 0.18 && t < 0.38) || (t > 0.42 && t < 0.72);
+    if (t < 0.4) shell.position.set(0, 0.03 + 0.06 * out * out, -0.05 + 0.13 * out);
+    else shell.position.set(0, 0.03 - 0.05 * (1 - inn) * (1 - inn), -0.05 + 0.12 * (1 - inn));
+    shell.rotation.set(0, 0, 0);
+    barrel.updateMatrix();
+    const target = tmpV.copy(shell.position).applyMatrix4(barrel.matrix).add(tmpA.set(-0.03, -0.035, 0.03));
+    m.leftArm.position.lerp(target, smoothstep(0.15, 0.3, t) * (1 - smoothstep(0.72, 0.85, t)));
+  }
+
+  /** Pump action and the tube magazine loaded shell by shell. */
+  private animateTube(m: WeaponModel, s: ViewmodelState, t: number | null): void {
+    const pos = this.holder.position;
+    const rot = this.holder.rotation;
+    const left = m.leftArm;
+    const pump = m.parts.pump;
+    if (pump && s.cycle !== null) {
+      const p = Math.sin(clamp(s.cycle, 0, 1) * Math.PI);
+      pump.position.z += 0.075 * p;
+      left.position.z += 0.075 * p;
+      rot.x += 0.03 * p;
     }
+    if (t === null) return;
+    // For the tube magazine `reload` is a 0..1 blend into the loading pose.
+    const tilt = smoothstep(0, 1, t);
+    rot.z += 0.55 * tilt;
+    rot.x += 0.08 * tilt;
+    pos.y += 0.015 * tilt;
+    const shell = m.parts.shell as Object3D;
+    const si = s.shellInsert;
+    if (si !== null) {
+      shell.visible = si > 0.05 && si < 0.75;
+      const up = smoothstep(0.1, 0.45, si);
+      const push = smoothstep(0.45, 0.72, si);
+      shell.position.set(0, -0.11 + up * 0.085, -0.02 - push * 0.07);
+      left.position.lerp(tmpV.set(-0.005, shell.position.y - 0.035, shell.position.z + 0.03), 0.9 * (1 - smoothstep(0.75, 1, si)));
+    } else {
+      shell.visible = false;
+    }
+  }
 
+  /** Raise the grenade into view, wind up past the shoulder, throw forward and follow through. */
+  private animateThrow(m: WeaponModel, tt: number): void {
+    const pos = this.holder.position;
+    const rot = this.holder.rotation;
+    const g = m.parts.grenade as Object3D;
+    const raise = smoothstep(0, 0.22, tt);
+    const wind = smoothstep(0.25, 0.42, tt);
+    const swing = smoothstep(0.43, 0.56, tt);
+    const after = smoothstep(0.6, 1, tt);
+    pos.set(0.13 - 0.04 * raise, -0.24 + 0.14 * raise, -0.3);
+    pos.x += 0.15 * wind;
+    pos.y += 0.1 * wind;
+    pos.z += 0.08 * wind;
+    pos.x += -0.2 * swing;
+    pos.y += -0.06 * swing;
+    pos.z += -0.3 * swing;
+    pos.y -= 0.35 * after;
+    rot.set(-0.1 + 0.2 * raise + 0.7 * wind - 1.5 * swing, 0.15 * wind, 0.25 * wind - 0.2 * swing, 'YXZ');
+    g.visible = tt < 0.5;
   }
 }

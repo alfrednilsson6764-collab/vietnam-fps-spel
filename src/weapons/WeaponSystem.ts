@@ -10,7 +10,7 @@ import type { PlayerCamera } from '../player/PlayerCamera';
 import type { PlayerController } from '../player/PlayerController';
 import type { Projectiles } from './Projectiles';
 import type { Viewmodel } from './Viewmodel';
-import { type FireMode, SLOT_WEAPONS, type WeaponDef, type WeaponId, WEAPONS } from './weaponConfig';
+import { type Faction, type FireMode, type Loadout, LOADOUTS, type WeaponDef, type WeaponId, WEAPONS } from './weaponConfig';
 
 export interface WeaponWorld {
   /** Water surface height at (x, z) or -Infinity. */
@@ -82,7 +82,6 @@ const MODE_LABEL: Record<FireMode, string> = { auto: 'AUTO', semi: 'HALVAUTO', p
 export const fireModeLabel = (m: FireMode): string => MODE_LABEL[m];
 
 const TRACER_COLOR = new Color(9, 1.6, 0.6);
-const IMPACT_SCALE: Record<WeaponId, number> = { m16: 1, m1911: 0.85, m60: 1.25, ithaca: 0.55, m79: 1, grenade: 1 };
 const HIP_VIEW_FOV = 55;
 const ADS_VIEW_FOV = 50;
 const BASE_SENS = 0.0021;
@@ -95,6 +94,7 @@ const BASE_SENS = 0.0021;
 export class WeaponSystem {
   current: WeaponId = 'm16';
   enabled = true;
+  private loadout: Loadout = LOADOUTS.us;
   private readonly slots: Record<WeaponId, Slot>;
   private ads = 0;
   private adsWanted = false;
@@ -118,8 +118,9 @@ export class WeaponSystem {
   private lastYaw = 0;
   private lastPitch = 0;
   private triggerHeld = false;
-  /** Remaining time of the visual pistol slide cycle. */
-  private pistolSlide = 0;
+  /** Remaining time and duration of the visible slide / bolt carrier cycle. */
+  private boltT = 0;
+  private boltDur = 0.09;
 
   private readonly aim = new Vector3();
   private readonly dir = new Vector3();
@@ -135,7 +136,7 @@ export class WeaponSystem {
   constructor(private readonly d: WeaponSystemDeps) {
     this.slots = {} as Record<WeaponId, Slot>;
     for (const def of Object.values(WEAPONS)) {
-      this.slots[def.id] = { def, mag: def.kind === 'thrown' ? 0 : def.magazine, reserve: def.reserveStart, mode: 0, owned: true };
+      this.slots[def.id] = { def, mag: def.kind === 'thrown' ? 0 : def.magazine, reserve: def.reserveStart, mode: 0, owned: def.faction === 'us' };
     }
     this.d.viewmodel.setWeapon(this.current);
     this.lastYaw = d.playerCamera.yaw;
@@ -144,6 +145,30 @@ export class WeaponSystem {
 
   get def(): WeaponDef {
     return WEAPONS[this.current];
+  }
+
+  get faction(): Faction {
+    return this.loadout === LOADOUTS.nva ? 'nva' : 'us';
+  }
+
+  /** Equips one side's weapons with full starting ammunition. */
+  setLoadout(faction: Faction): void {
+    this.loadout = LOADOUTS[faction];
+    for (const s of Object.values(this.slots) as Slot[]) {
+      s.owned = this.loadout.slots.includes(s.def.id) || this.loadout.grenade === s.def.id;
+      s.mag = s.def.kind === 'thrown' ? 0 : s.def.magazine;
+      s.reserve = s.def.reserveStart;
+      s.mode = 0;
+    }
+    this.current = this.loadout.slots[0] as WeaponId;
+    this.switchTarget = null;
+    this.reload = null;
+    this.tube = null;
+    this.cycle = null;
+    this.throwT = null;
+    this.autoReload = -1;
+    this.equip = 0;
+    this.d.viewmodel.setWeapon(this.current);
   }
 
   get hud(): WeaponHudState {
@@ -156,7 +181,7 @@ export class WeaponSystem {
       reserve: s.reserve,
       mode: s.def.fireModes[s.mode] as FireMode,
       modes: s.def.fireModes.length,
-      grenades: this.slots.grenade.reserve,
+      grenades: this.slots[this.loadout.grenade].reserve,
       spread: this.spreadNow,
       ads: this.ads,
       reloading: this.reload !== null || this.tube !== null,
@@ -167,6 +192,7 @@ export class WeaponSystem {
   /** Adds reserve ammunition (capped); returns the amount actually added. */
   addAmmo(id: WeaponId, amount: number): number {
     const s = this.slots[id];
+    if (!s.owned) return 0;
     const add = Math.max(0, Math.min(amount, s.def.reserveMax - s.reserve));
     s.reserve += add;
     return add;
@@ -175,6 +201,7 @@ export class WeaponSystem {
   /** Refills every weapon to at least its starting load and cancels reloads (checkpoint respawn). */
   restock(): void {
     for (const s of Object.values(this.slots) as Slot[]) {
+      if (!s.owned) continue;
       if (s.def.kind !== 'thrown') s.mag = s.def.magazine;
       s.reserve = Math.max(s.reserve, s.def.reserveStart);
     }
@@ -256,16 +283,14 @@ export class WeaponSystem {
         reload: r ? r.t / r.duration : t ? t.blend : null,
         reloadEmpty: r?.empty ?? false,
         shellInsert: t && t.phase === 'insert' ? t.insert : null,
-        cycle: this.cycle
-          ? clamp((this.cycle.t - this.cycle.delay) / this.cycle.duration, 0, 1)
-          : this.pistolSlide > 0
-            ? 1 - this.pistolSlide / 0.09
-            : null,
-        slideLocked: this.current === 'm1911' && slot.mag === 0,
+        cycle: this.cycle ? clamp((this.cycle.t - this.cycle.delay) / this.cycle.duration, 0, 1) : null,
+        bolt: this.boltT > 0 ? 1 - this.boltT / this.boltDur : null,
+        slideLocked: def.lockOpen && slot.mag === 0,
+        magEmpty: slot.mag === 0,
         throwing: this.throwT,
         wall: this.wall,
       },
-      this.throwT !== null ? 'grenade' : this.current,
+      this.throwT !== null ? this.loadout.grenade : this.current,
     );
   }
 
@@ -276,13 +301,14 @@ export class WeaponSystem {
     this.adsWanted = input.isMouseDown(2);
 
     // Weapon selection.
-    for (let i = 0; i < SLOT_WEAPONS.length; i++) {
-      if (input.wasPressed(`weapon${i + 1}` as 'weapon1')) this.requestSwitch(SLOT_WEAPONS[i] as WeaponId);
+    const slots = this.loadout.slots;
+    for (let i = 0; i < slots.length; i++) {
+      if (input.wasPressed(`weapon${i + 1}` as 'weapon1')) this.requestSwitch(slots[i] as WeaponId);
     }
     const wheel = input.consumeWheel();
     if (wheel !== 0 && this.throwT === null) {
       const from = this.switchTarget ?? this.current;
-      const owned = SLOT_WEAPONS.filter((id) => this.slots[id].owned);
+      const owned = slots.filter((id) => this.slots[id].owned);
       const idx = owned.indexOf(from);
       const next = owned[(idx + (wheel > 0 ? 1 : -1) + owned.length) % owned.length];
       if (next) this.requestSwitch(next);
@@ -365,7 +391,7 @@ export class WeaponSystem {
         this.burst = 0;
         this.d.events.emit('weaponSwitch', { weapon: this.current });
         const s = this.slots[this.current];
-        if (s.mag === 0 && s.reserve > 0 && this.current === 'm79') this.autoReload = 0.5;
+        if (s.mag === 0 && s.reserve > 0 && s.def.kind === 'launcher') this.autoReload = 0.5;
       }
     } else if (this.equip < 1) {
       this.equip = Math.min(1, this.equip + dt / this.def.equipTime);
@@ -412,8 +438,13 @@ export class WeaponSystem {
       this.coneSample(this.aim, spread, this.dir);
       const start = this.tmp2.copy(origin).addScaledVector(this.dir, 0.4);
       const vel = this.dir.clone().multiplyScalar(def.projectile.speed).addScaledVector(player.velocity, 0.5);
-      this.d.projectiles.launch('m79', def.projectile, start, vel);
+      this.d.projectiles.launch(def.projectile, start, vel);
       this.autoReload = slot.reserve > 0 ? 0.45 : -1;
+      if (def.projectile.kind === 'rocket') {
+        // Backblast: a cloud of dust and smoke behind the shooter.
+        const back = this.tmp.copy(this.aim).negate();
+        effects.backblast(this.tmp2.copy(origin).addScaledVector(back, 0.8), back);
+      }
     }
 
     this.bloom = Math.min(def.spread.maxBloom, this.bloom + def.spread.perShot);
@@ -438,7 +469,10 @@ export class WeaponSystem {
     } else {
       if (def.casing !== 'none') this.ejectCasing(def);
     }
-    if (def.id === 'm1911') this.pistolSlide = 0.09;
+    if (def.boltCycle) {
+      this.boltDur = Math.min(0.09, (60 / def.rpm) * 0.85);
+      this.boltT = this.boltDur;
+    }
 
     events.emit('shot', {
       position: origin.clone(),
@@ -504,9 +538,9 @@ export class WeaponSystem {
           zoneScale: zone,
         });
         events.emit('hitConfirm', { kill: !owner.alive, headshot: zone >= 2 });
-        effects.impact('flesh', hit.point, hit.normal, dir, IMPACT_SCALE[def.id]);
+        effects.impact('flesh', hit.point, hit.normal, dir, def.impactScale);
       } else {
-        effects.impact(surface, hit.point, hit.normal, dir, IMPACT_SCALE[def.id]);
+        effects.impact(surface, hit.point, hit.normal, dir, def.impactScale);
       }
       events.emit('impact', { position: hit.point.clone(), normal: hit.normal.clone(), surface, byPlayer: true });
       end = hit.point;
@@ -614,8 +648,7 @@ export class WeaponSystem {
     if (r) {
       r.t += dt;
       const k = r.t / r.duration;
-      const outAt = def.id === 'm60' ? 0.2 : def.id === 'm79' ? 0.25 : 0.22;
-      const inAt = def.id === 'm60' ? 0.62 : def.id === 'm79' ? 0.62 : 0.66;
+      const [outAt, inAt] = def.reloadMarks;
       if (!r.magOut && k >= outAt) {
         r.magOut = true;
         events.emit('reload', { weapon: def.id, stage: 'magOut' });
@@ -668,7 +701,7 @@ export class WeaponSystem {
   }
 
   private updateCycle(dt: number): void {
-    if (this.pistolSlide > 0) this.pistolSlide = Math.max(0, this.pistolSlide - dt);
+    if (this.boltT > 0) this.boltT = Math.max(0, this.boltT - dt);
     const c = this.cycle;
     if (!c) return;
     const before = c.t;
@@ -685,7 +718,7 @@ export class WeaponSystem {
   // ------------------------------------------------------------------ grenades
 
   private startThrow(): void {
-    const g = this.slots.grenade;
+    const g = this.slots[this.loadout.grenade];
     if (g.reserve <= 0 || this.throwT !== null || this.switchTarget !== null) return;
     this.reload = null;
     this.tube = null;
@@ -693,7 +726,7 @@ export class WeaponSystem {
     this.throwT = 0;
     this.throwReleased = false;
     this.throwPrev = this.current;
-    this.d.viewmodel.setWeapon('grenade');
+    this.d.viewmodel.setWeapon(this.loadout.grenade);
   }
 
   private updateThrow(dt: number): void {
@@ -702,11 +735,11 @@ export class WeaponSystem {
     if (!this.throwReleased && this.throwT >= 0.5) {
       this.throwReleased = true;
       const { camera, player, physics, projectiles, events } = this.d;
-      const g = this.slots.grenade;
+      const g = this.slots[this.loadout.grenade];
       g.reserve--;
       camera.getWorldDirection(this.aim);
       this.right.set(1, 0, 0).applyQuaternion(camera.quaternion);
-      const def = WEAPONS.grenade.projectile;
+      const def = g.def.projectile;
       if (def) {
         const dir = this.dir.copy(this.aim).addScaledVector(this.up.set(0, 1, 0), 0.18).normalize();
         const start = this.tmp2.copy(camera.position).addScaledVector(this.aim, 0.45).addScaledVector(this.right, 0.12);
@@ -716,7 +749,7 @@ export class WeaponSystem {
         const block = physics.raycast(camera.position, toStart.divideScalar(len), len + 0.1, groups(Group.PROJECTILE, Group.WORLD), player.collider);
         if (block) start.copy(camera.position).addScaledVector(toStart, Math.max(0, block.distance - 0.15));
         const vel = dir.multiplyScalar(def.speed).add(player.velocity);
-        projectiles.launch('grenade', def, start, vel);
+        projectiles.launch(def, start, vel);
         events.emit('grenadeThrow', { position: start.clone() });
       }
     }

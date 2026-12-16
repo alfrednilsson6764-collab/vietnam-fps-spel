@@ -155,6 +155,24 @@ export class SoundBank {
     for (const [name, p] of Object.entries(GUNS)) {
       for (let v = 0; v < 3; v++) this.add(`gun_${name}`, this.gunshot(p, this.rng()));
     }
+    for (let v = 0; v < 2; v++) this.add('gun_rocket', this.rocketLaunch(this.rng()));
+  }
+
+  /** B40 launch: a hard bang from the booster charge, then the sustainer motor roaring away. */
+  private rocketLaunch(rng: Rng): Mono {
+    const sr = this.sr;
+    const out = new Float32Array(Math.floor(1.8 * sr));
+    mix(out, this.burst(0.08, rng, 'highpass', 1500, 0.7, 0.0002, 0.008), 1.2);
+    mix(out, this.burst(0.6, rng, 'lowpass', 500, 0.7, 0.001, 0.07), 2.2);
+    let ph = 0;
+    mix(out, render(0.4, sr, (t) => {
+      ph += (2 * Math.PI * (60 + 70 * Math.exp(-t / 0.03))) / sr;
+      return Math.sin(ph) * ad(t, 0.001, 0.07);
+    }), 1);
+    // Roar fading out as the rocket flies off (pitch falling slightly).
+    mix(out, this.burst(1.7, rng, 'bandpass', (t) => 1400 - 500 * t, 0.6, 0.05, 0.55), 1.1, Math.floor(0.03 * sr));
+    mix(out, this.burst(1.7, rng, 'lowpass', 700, 0.7, 0.05, 0.6), 0.8, Math.floor(0.03 * sr));
+    return fadeEdges(normalize(out, 0.95), sr, 0.0002, 0.25);
   }
 
   private makeExplosions(): void {

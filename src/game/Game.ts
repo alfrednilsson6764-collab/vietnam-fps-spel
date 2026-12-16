@@ -29,7 +29,7 @@ import { ObjectiveHud } from '../ui/ObjectiveHud';
 import { Pickups } from '../weapons/Pickups';
 import { Projectiles } from '../weapons/Projectiles';
 import { Viewmodel } from '../weapons/Viewmodel';
-import { SLOT_WEAPONS, type WeaponId } from '../weapons/weaponConfig';
+import { ALL_WEAPONS } from '../weapons/weaponConfig';
 import { createViewMaterials } from '../weapons/WeaponModels';
 import { WeaponSystem } from '../weapons/WeaponSystem';
 import { Helicopter } from '../world/Helicopter';
@@ -190,8 +190,7 @@ export class Game {
       fabric: world.textures.get('fabric', 256),
       skin: world.textures.get('skin', 256),
     });
-    const ids: WeaponId[] = [...SLOT_WEAPONS, 'grenade'];
-    this.viewmodel = new Viewmodel(this.viewScene, mats, ids);
+    this.viewmodel = new Viewmodel(this.viewScene, mats, ALL_WEAPONS);
 
     const waterSurfaceAt = (x: number, z: number): number => world.water.surfaceAt(x, z);
     this.projectiles = new Projectiles(

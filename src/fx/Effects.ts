@@ -195,6 +195,49 @@ export class Effects {
     if (light > 0) this.flash(position, light, 0.05, new Color(1, 0.72, 0.38), 12);
   }
 
+  /** Smoke and glowing exhaust left behind a flying rocket. */
+  rocketTrail(position: Vector3, direction: Vector3): void {
+    this.smoke.spawn({
+      position: this.p.copy(position),
+      velocity: direction.clone().multiplyScalar(-rand(1, 3)).add(new Vector3(rand(-0.3, 0.3), rand(0, 0.4), rand(-0.3, 0.3))),
+      life: rand(1.2, 2.2),
+      size: 0.25,
+      endSize: rand(1.2, 1.8),
+      color: new Color(0.62, 0.6, 0.57),
+      alpha: 0.3,
+      gravity: -0.03,
+      drag: 1.5,
+    });
+    this.glow.spawn({
+      position: this.p.copy(position),
+      velocity: direction.clone().multiplyScalar(-rand(2, 5)),
+      life: rand(0.04, 0.09),
+      size: 0.22,
+      endSize: 0.05,
+      color: new Color(5, 2.6, 0.9),
+      alpha: 1,
+      gravity: 0,
+      drag: 0,
+    });
+  }
+
+  /** Dust and smoke blown out of the back of a recoilless launcher. */
+  backblast(position: Vector3, direction: Vector3): void {
+    for (let i = 0; i < 7; i++) {
+      this.smoke.spawn({
+        position: this.p.copy(position).addScaledVector(direction, i * 0.25),
+        velocity: direction.clone().multiplyScalar(rand(3, 9)).add(new Vector3(rand(-1, 1), rand(0, 1), rand(-1, 1))),
+        life: rand(1.5, 2.8),
+        size: 0.4,
+        endSize: rand(2, 3),
+        color: new Color(0.55, 0.52, 0.47),
+        alpha: 0.28,
+        gravity: -0.02,
+        drag: 2.2,
+      });
+    }
+  }
+
   flash(position: Vector3, intensity: number, duration: number, color: Color, distance: number): void {
     // An explosion is not overridden by a muzzle flash.
     if (this.lightTime > 0 && this.lightPeak > intensity * 1.5) return;

@@ -5,7 +5,22 @@
  * Angles are in degrees, distances in metres, times in seconds.
  */
 
-export type WeaponId = 'm16' | 'm1911' | 'm60' | 'ithaca' | 'm79' | 'grenade';
+export type WeaponId =
+  | 'm16'
+  | 'm1911'
+  | 'm60'
+  | 'ithaca'
+  | 'm79'
+  | 'grenade'
+  | 'ak47'
+  | 'type54'
+  | 'rpd'
+  | 'sks'
+  | 'b40'
+  | 'stick';
+
+/** The two sides: the US Army and the North Vietnamese Army. */
+export type Faction = 'us' | 'nva';
 
 /** auto = hold trigger, semi = one shot per click, pump/break = manual cycling after every shot. */
 export type FireMode = 'auto' | 'semi' | 'pump' | 'single';
@@ -14,7 +29,10 @@ export type WeaponKind = 'hitscan' | 'launcher' | 'thrown';
 
 export type CasingType = 'rifle' | 'pistol' | 'shell' | 'mg' | 'none';
 
-export type SoundProfile = 'rifle' | 'pistol' | 'mg' | 'shotgun' | 'launcher' | 'throw';
+export type SoundProfile = 'rifle' | 'pistol' | 'mg' | 'shotgun' | 'launcher' | 'throw' | 'ak' | 'rpd' | 'rocket';
+
+/** gl = 40 mm grenade, rocket = B40 rocket, frag/stick = hand grenades. */
+export type ProjectileKind = 'gl' | 'rocket' | 'frag' | 'stick';
 
 export interface SpreadDef {
   /** Base cone half-angle from the hip. */
@@ -56,6 +74,7 @@ export interface RecoilDef {
 }
 
 export interface ProjectileDef {
+  kind: ProjectileKind;
   speed: number;
   gravity: number;
   /** Distance before the 40 mm round arms (closer impacts bounce as duds). */
@@ -70,12 +89,11 @@ export interface ProjectileDef {
 
 export interface WeaponDef {
   id: WeaponId;
+  faction: Faction;
   /** Display name in the HUD. */
   name: string;
   /** Short description for the HUD. */
   calibre: string;
-  /** Number key slot (0 = not selectable, e.g. grenades). */
-  slot: number;
   kind: WeaponKind;
   fireModes: FireMode[];
   /** Rounds per minute (cyclic) – for pump/break actions the effective rate. */
@@ -119,6 +137,14 @@ export interface WeaponDef {
   /** How far enemies hear the shot. */
   loudness: number;
   sound: { profile: SoundProfile; volume: number; pitch: number };
+  /** Size of bullet impact effects. */
+  impactScale: number;
+  /** Reload progress (0..1) at which the magazine comes out and goes in (for sounds). */
+  reloadMarks: [number, number];
+  /** A visible slide / bolt carrier cycles with every shot. */
+  boltCycle: boolean;
+  /** The slide / bolt stays open on an empty magazine. */
+  lockOpen: boolean;
   projectile?: ProjectileDef;
 }
 
@@ -138,9 +164,9 @@ const spread = (s: Partial<SpreadDef>): SpreadDef => ({
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
   m16: {
     id: 'm16',
+    faction: 'us',
     name: 'M16A1',
     calibre: '5,56 mm',
-    slot: 1,
     kind: 'hitscan',
     fireModes: ['auto', 'semi'],
     rpm: 750,
@@ -169,12 +195,16 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     flashLight: 6,
     loudness: 280,
     sound: { profile: 'rifle', volume: 1, pitch: 1 },
+    impactScale: 1,
+    reloadMarks: [0.22, 0.66],
+    boltCycle: false,
+    lockOpen: false,
   },
   m1911: {
     id: 'm1911',
+    faction: 'us',
     name: 'M1911A1',
     calibre: '.45 ACP',
-    slot: 2,
     kind: 'hitscan',
     fireModes: ['semi'],
     rpm: 420,
@@ -203,12 +233,16 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     flashLight: 4,
     loudness: 180,
     sound: { profile: 'pistol', volume: 0.9, pitch: 1 },
+    impactScale: 0.85,
+    reloadMarks: [0.22, 0.66],
+    boltCycle: true,
+    lockOpen: true,
   },
   m60: {
     id: 'm60',
+    faction: 'us',
     name: 'M60',
     calibre: '7,62 mm',
-    slot: 3,
     kind: 'hitscan',
     fireModes: ['auto'],
     rpm: 550,
@@ -237,12 +271,16 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     flashLight: 8,
     loudness: 330,
     sound: { profile: 'mg', volume: 1.1, pitch: 0.85 },
+    impactScale: 1.25,
+    reloadMarks: [0.2, 0.62],
+    boltCycle: false,
+    lockOpen: false,
   },
   ithaca: {
     id: 'ithaca',
+    faction: 'us',
     name: 'Ithaca 37',
     calibre: '12 gauge',
-    slot: 4,
     kind: 'hitscan',
     fireModes: ['pump'],
     rpm: 75,
@@ -271,12 +309,16 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     flashLight: 9,
     loudness: 260,
     sound: { profile: 'shotgun', volume: 1.15, pitch: 1 },
+    impactScale: 0.55,
+    reloadMarks: [0.22, 0.66],
+    boltCycle: false,
+    lockOpen: false,
   },
   m79: {
     id: 'm79',
+    faction: 'us',
     name: 'M79',
     calibre: '40 mm',
-    slot: 5,
     kind: 'launcher',
     fireModes: ['single'],
     rpm: 30,
@@ -305,13 +347,17 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     flashLight: 3,
     loudness: 160,
     sound: { profile: 'launcher', volume: 0.9, pitch: 1 },
-    projectile: { speed: 76, gravity: 9.81, armDistance: 18, fuse: 0, blastRadius: 7, blastDamage: 170, restitution: 0.3 },
+    projectile: { kind: 'gl', speed: 76, gravity: 9.81, armDistance: 18, fuse: 0, blastRadius: 7, blastDamage: 170, restitution: 0.3 },
+    impactScale: 1,
+    reloadMarks: [0.25, 0.62],
+    boltCycle: false,
+    lockOpen: false,
   },
   grenade: {
     id: 'grenade',
+    faction: 'us',
     name: 'M26-handgranat',
     calibre: 'splitter',
-    slot: 0,
     kind: 'thrown',
     fireModes: ['single'],
     rpm: 60,
@@ -340,17 +386,265 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     flashLight: 0,
     loudness: 40,
     sound: { profile: 'throw', volume: 0.6, pitch: 1 },
-    projectile: { speed: 17, gravity: 9.81, armDistance: 0, fuse: 4.2, blastRadius: 9, blastDamage: 190, restitution: 0.38 },
+    projectile: { kind: 'frag', speed: 17, gravity: 9.81, armDistance: 0, fuse: 4.2, blastRadius: 9, blastDamage: 190, restitution: 0.38 },
+    impactScale: 1,
+    reloadMarks: [0.22, 0.66],
+    boltCycle: false,
+    lockOpen: false,
+  },
+  ak47: {
+    id: 'ak47',
+    faction: 'nva',
+    name: 'AK-47 (Typ 56)',
+    calibre: '7,62×39 mm',
+    kind: 'hitscan',
+    fireModes: ['auto', 'semi'],
+    rpm: 600,
+    damage: 37,
+    pellets: 1,
+    falloffStart: 60,
+    falloffEnd: 260,
+    minDamageScale: 0.7,
+    range: 550,
+    magazine: 30,
+    reserveStart: 150,
+    reserveMax: 240,
+    reloadTime: 2.4,
+    reloadEmptyTime: 3.0,
+    reloadPerRound: 0,
+    spread: spread({ hip: 2.4, ads: 0.3, move: 1.7, perShot: 0.38, maxBloom: 3, recovery: 6.5 }),
+    pelletSpread: 0,
+    recoil: { pitch: 0.72, yaw: 0.36, yawBias: 0.09, growth: 0.09, maxGrowth: 0.7, recovery: 8, kickBack: 0.032, kickRot: 0.04, shake: 0.06 },
+    adsZoom: 1.35,
+    adsTime: 0.22,
+    moveSpeed: 1,
+    equipTime: 0.5,
+    tracerEvery: 0,
+    casing: 'rifle',
+    flashSize: 0.32,
+    flashLight: 6,
+    loudness: 290,
+    sound: { profile: 'ak', volume: 1, pitch: 1 },
+    impactScale: 1.05,
+    reloadMarks: [0.22, 0.66],
+    boltCycle: true,
+    lockOpen: false,
+  },
+  type54: {
+    id: 'type54',
+    faction: 'nva',
+    name: 'Typ 54',
+    calibre: '7,62×25 mm',
+    kind: 'hitscan',
+    fireModes: ['semi'],
+    rpm: 450,
+    damage: 27,
+    pellets: 1,
+    falloffStart: 22,
+    falloffEnd: 70,
+    minDamageScale: 0.6,
+    range: 160,
+    magazine: 8,
+    reserveStart: 40,
+    reserveMax: 64,
+    reloadTime: 1.5,
+    reloadEmptyTime: 1.9,
+    reloadPerRound: 0,
+    spread: spread({ hip: 2.2, ads: 0.42, move: 1.2, perShot: 0.55, maxBloom: 2.4, recovery: 8 }),
+    pelletSpread: 0,
+    recoil: { pitch: 1.3, yaw: 0.35, yawBias: 0.08, growth: 0, maxGrowth: 0, recovery: 11, kickBack: 0.028, kickRot: 0.14, shake: 0.05 },
+    adsZoom: 1.2,
+    adsTime: 0.15,
+    moveSpeed: 1.04,
+    equipTime: 0.35,
+    tracerEvery: 0,
+    casing: 'pistol',
+    flashSize: 0.2,
+    flashLight: 4,
+    loudness: 190,
+    sound: { profile: 'pistol', volume: 0.9, pitch: 1.12 },
+    impactScale: 0.8,
+    reloadMarks: [0.22, 0.66],
+    boltCycle: true,
+    lockOpen: true,
+  },
+  rpd: {
+    id: 'rpd',
+    faction: 'nva',
+    name: 'RPD',
+    calibre: '7,62×39 mm',
+    kind: 'hitscan',
+    fireModes: ['auto'],
+    rpm: 700,
+    damage: 37,
+    pellets: 1,
+    falloffStart: 90,
+    falloffEnd: 320,
+    minDamageScale: 0.72,
+    range: 650,
+    magazine: 100,
+    reserveStart: 100,
+    reserveMax: 200,
+    reloadTime: 5.8,
+    reloadEmptyTime: 6.2,
+    reloadPerRound: 0,
+    spread: spread({ hip: 3.4, ads: 0.6, move: 2.6, crouch: 0.75, prone: 0.4, perShot: 0.24, maxBloom: 3.2, recovery: 4.8 }),
+    pelletSpread: 0,
+    recoil: { pitch: 0.62, yaw: 0.42, yawBias: 0.05, growth: 0.05, maxGrowth: 0.5, recovery: 7.5, kickBack: 0.03, kickRot: 0.028, shake: 0.07 },
+    adsZoom: 1.3,
+    adsTime: 0.34,
+    moveSpeed: 0.88,
+    equipTime: 0.8,
+    tracerEvery: 5,
+    casing: 'rifle',
+    flashSize: 0.34,
+    flashLight: 7,
+    loudness: 310,
+    sound: { profile: 'rpd', volume: 1.05, pitch: 1 },
+    impactScale: 1.05,
+    reloadMarks: [0.2, 0.62],
+    boltCycle: false,
+    lockOpen: false,
+  },
+  sks: {
+    id: 'sks',
+    faction: 'nva',
+    name: 'SKS (Typ 56)',
+    calibre: '7,62×39 mm',
+    kind: 'hitscan',
+    fireModes: ['semi'],
+    rpm: 320,
+    damage: 52,
+    pellets: 1,
+    falloffStart: 140,
+    falloffEnd: 450,
+    minDamageScale: 0.75,
+    range: 800,
+    magazine: 10,
+    reserveStart: 70,
+    reserveMax: 110,
+    reloadTime: 2.7,
+    reloadEmptyTime: 2.7,
+    reloadPerRound: 0,
+    spread: spread({ hip: 1.9, ads: 0.1, move: 1.5, perShot: 0.5, maxBloom: 2, recovery: 8 }),
+    pelletSpread: 0,
+    recoil: { pitch: 1.15, yaw: 0.3, yawBias: 0.04, growth: 0, maxGrowth: 0, recovery: 9, kickBack: 0.04, kickRot: 0.06, shake: 0.07 },
+    adsZoom: 1.65,
+    adsTime: 0.24,
+    moveSpeed: 0.99,
+    equipTime: 0.55,
+    tracerEvery: 0,
+    casing: 'rifle',
+    flashSize: 0.26,
+    flashLight: 5,
+    loudness: 280,
+    sound: { profile: 'rifle', volume: 1, pitch: 0.9 },
+    impactScale: 1.1,
+    reloadMarks: [0.3, 0.62],
+    boltCycle: true,
+    lockOpen: true,
+  },
+  b40: {
+    id: 'b40',
+    faction: 'nva',
+    name: 'B40 (RPG-2)',
+    calibre: '40 mm raket',
+    kind: 'launcher',
+    fireModes: ['single'],
+    rpm: 20,
+    damage: 0,
+    pellets: 1,
+    falloffStart: 0,
+    falloffEnd: 0,
+    minDamageScale: 1,
+    range: 300,
+    magazine: 1,
+    reserveStart: 4,
+    reserveMax: 6,
+    reloadTime: 3.2,
+    reloadEmptyTime: 3.2,
+    reloadPerRound: 0,
+    spread: spread({ hip: 1.8, ads: 0.35, move: 1.4, perShot: 0, maxBloom: 0 }),
+    pelletSpread: 0,
+    recoil: { pitch: 2.2, yaw: 0.5, yawBias: 0, growth: 0, maxGrowth: 0, recovery: 5, kickBack: 0.05, kickRot: 0.06, shake: 0.3 },
+    adsZoom: 1.3,
+    adsTime: 0.32,
+    moveSpeed: 0.92,
+    equipTime: 0.7,
+    tracerEvery: 0,
+    casing: 'none',
+    flashSize: 0.55,
+    flashLight: 9,
+    loudness: 240,
+    sound: { profile: 'rocket', volume: 1, pitch: 1 },
+    impactScale: 1,
+    reloadMarks: [0.3, 0.7],
+    boltCycle: false,
+    lockOpen: false,
+    projectile: { kind: 'rocket', speed: 84, gravity: 2.2, armDistance: 6, fuse: 0, blastRadius: 8, blastDamage: 220, restitution: 0.15 },
+  },
+  stick: {
+    id: 'stick',
+    faction: 'nva',
+    name: 'Typ 67-stavgranat',
+    calibre: 'splitter',
+    kind: 'thrown',
+    fireModes: ['single'],
+    rpm: 60,
+    damage: 0,
+    pellets: 1,
+    falloffStart: 0,
+    falloffEnd: 0,
+    minDamageScale: 1,
+    range: 70,
+    magazine: 1,
+    reserveStart: 4,
+    reserveMax: 6,
+    reloadTime: 0,
+    reloadEmptyTime: 0,
+    reloadPerRound: 0,
+    spread: spread({}),
+    pelletSpread: 0,
+    recoil: { pitch: 0, yaw: 0, yawBias: 0, growth: 0, maxGrowth: 0, recovery: 8, kickBack: 0, kickRot: 0, shake: 0 },
+    adsZoom: 1,
+    adsTime: 0.2,
+    moveSpeed: 1,
+    equipTime: 0.3,
+    tracerEvery: 0,
+    casing: 'none',
+    flashSize: 0,
+    flashLight: 0,
+    loudness: 40,
+    sound: { profile: 'throw', volume: 0.6, pitch: 1 },
+    impactScale: 1,
+    reloadMarks: [0.22, 0.66],
+    boltCycle: false,
+    lockOpen: false,
+    projectile: { kind: 'stick', speed: 19, gravity: 9.81, armDistance: 0, fuse: 3.8, blastRadius: 7.5, blastDamage: 175, restitution: 0.3 },
   },
 };
 
-/** Weapons selectable with the number keys, in slot order. */
-export const SLOT_WEAPONS: WeaponId[] = (Object.values(WEAPONS) as WeaponDef[])
-  .filter((w) => w.slot > 0)
-  .sort((a, b) => a.slot - b.slot)
-  .map((w) => w.id);
+export interface Loadout {
+  /** Weapons on the number keys 1-5, in order. */
+  slots: WeaponId[];
+  /** Hand grenade thrown with G. */
+  grenade: WeaponId;
+}
 
-/** Ammunition contents of one ammo crate. */
+/**
+ * What each side carries. The US soldier has more firepower (the M60 with a big ammunition load, the
+ * M79 with plenty of 40 mm rounds, a shotgun); the NVA soldier gets the robust AK, a precise SKS,
+ * the lighter RPD with less ammunition, a few B40 rockets and more hand grenades.
+ */
+export const LOADOUTS: Record<Faction, Loadout> = {
+  us: { slots: ['m16', 'm1911', 'm60', 'ithaca', 'm79'], grenade: 'grenade' },
+  nva: { slots: ['ak47', 'type54', 'rpd', 'sks', 'b40'], grenade: 'stick' },
+};
+
+/** Every weapon id (all of them have first-person models). */
+export const ALL_WEAPONS = Object.keys(WEAPONS) as WeaponId[];
+
+/** Ammunition contents of one ammo crate (only the carried weapons are topped up). */
 export const AMMO_CRATE: Partial<Record<WeaponId, number>> = {
   m16: 60,
   m1911: 14,
@@ -358,4 +652,10 @@ export const AMMO_CRATE: Partial<Record<WeaponId, number>> = {
   ithaca: 10,
   m79: 4,
   grenade: 2,
+  ak47: 60,
+  type54: 16,
+  rpd: 100,
+  sks: 30,
+  b40: 2,
+  stick: 2,
 };

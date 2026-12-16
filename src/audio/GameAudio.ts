@@ -69,6 +69,7 @@ const ENEMY_GUN: Record<string, [string, number]> = {
   pistol: ['gun_pistol', 1],
   shotgun: ['gun_shotgun', 1],
   launcher: ['gun_launcher', 1],
+  rocket: ['gun_rocket', 1],
 };
 
 const rand = (a: number, b: number): number => a + Math.random() * (b - a);
@@ -221,7 +222,8 @@ export class GameAudio {
       }
     });
     ev.on('reload', (r) => {
-      const tube = r.weapon === 'ithaca';
+      const def = WEAPONS[r.weapon];
+      const tube = def.reloadPerRound > 0;
       switch (r.stage) {
         case 'start':
           a.play('switch', { volume: 0.3 });
@@ -233,10 +235,10 @@ export class GameAudio {
           a.play('mag_in', { volume: 0.6 });
           break;
         case 'round':
-          a.play('shell_in', { volume: 0.5, rate: r.weapon === 'm79' ? 0.75 : rand(0.95, 1.05) });
+          a.play('shell_in', { volume: 0.5, rate: def.kind === 'launcher' ? 0.75 : rand(0.95, 1.05) });
           break;
         case 'end':
-          if (!tube) a.play('bolt', { volume: 0.55, rate: r.weapon === 'm1911' ? 1.25 : r.weapon === 'm60' ? 0.85 : 1 });
+          if (!tube && def.kind !== 'launcher') a.play('bolt', { volume: 0.55, rate: def.casing === 'pistol' ? 1.25 : def.magazine >= 100 ? 0.85 : 1 });
           break;
       }
     });
