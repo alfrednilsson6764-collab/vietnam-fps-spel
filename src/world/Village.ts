@@ -75,9 +75,19 @@ export class Village {
     this.exclusions.push({ x: c.x, z: c.z, r: 20 });
 
     // Fortifications along the route.
-    this.bunker(24, 100, { x: POI.riverCrossing.x - 24, z: POI.riverCrossing.z - 100 });
-    this.sandbagWall(12, 108, 1.2, 5);
-    this.sandbagWall(36, 122, 0.3, 4);
+    const toFord = { x: POI.riverCrossing.x - 24, z: POI.riverCrossing.z - 100 };
+    this.bunker(24, 100, toFord, Math.hypot(toFord.x, toFord.z) - 6);
+    // Rifle pits either side of the bunker's field of fire, each with its own lane to the ford.
+    for (const w of [
+      { x: 9, z: 115, len: 5 },
+      { x: 30, z: 120, len: 4 },
+    ]) {
+      const dx = POI.riverCrossing.x - w.x;
+      const dz = POI.riverCrossing.z - w.z;
+      const yaw = Math.atan2(dx, dz);
+      this.sandbagWall(w.x, w.z, yaw, w.len);
+      this.fireLane(w.x, w.z, yaw, Math.hypot(dx, dz) - 6, 1.6);
+    }
     this.bunker(205, 22, { x: -1, z: 0.8 });
     this.sandbagWall(190, 40, 0.9, 5);
     // A few sandbag positions at the extraction LZ for the final defence.
@@ -244,7 +254,16 @@ export class Village {
     });
   }
 
-  private bunker(x: number, z: number, facing: P2): void {
+  /** Clears undergrowth along a field of fire so a post actually overlooks what it guards. */
+  private fireLane(x: number, z: number, yaw: number, length: number, radius = 2): void {
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    for (let d = 4; d <= length; d += radius * 1.4) {
+      this.exclusions.push({ x: x + fx * d, z: z + fz * d, r: radius });
+    }
+  }
+
+  private bunker(x: number, z: number, facing: P2, lane = 32): void {
     const sb = this.sb;
     const yaw = Math.atan2(facing.x, facing.z);
     const g = this.ground(x, z) - 0.15;
@@ -277,6 +296,7 @@ export class Village {
     sb.box('logs', p.x, g + 1.85, p.z, W + 0.6, 0.3, D + 0.6, 0, yaw, 0);
     sb.box('dirt', p.x, g + 2.15, p.z, W + 0.2, 0.32, D + 0.2, 0, yaw, 0);
     this.exclusions.push({ x, z, r: 5 });
+    this.fireLane(x, z, yaw, lane, 2.2);
     const f = new Vector3(Math.sin(yaw), 0, Math.cos(yaw));
     const post = L(0, D / 2 - t - 0.2);
     this.fortifications.push({ kind: 'bunker', position: new Vector3(x, g, z), facing: f, post: new Vector3(post.x, g + 0.15, post.z) });

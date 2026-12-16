@@ -1,16 +1,24 @@
 import { Color, type Material, PerspectiveCamera, Scene, Vector3 } from 'three';
+import { CoverIndex } from '../ai/CoverIndex';
+import { EnemyManager } from '../ai/EnemyManager';
+import { createSquadSpawns } from '../ai/EnemySpawns';
+import { DIFFICULTY } from '../ai/EnemyTypes';
+import { Navigation } from '../ai/navigation/Navigation';
+import { collectNavSource } from '../ai/navigation/NavSource';
 import { DamageSystem } from '../combat/Damage';
 import { EventBus } from '../core/EventBus';
 import type { GameEvents } from '../core/GameEvents';
 import { Input } from '../core/Input';
-import { clamp } from '../core/math';
+import { clamp, DEG2RAD } from '../core/math';
 import { Group, groups, Physics } from '../core/Physics';
 import { Settings } from '../core/Settings';
 import { Effects } from '../fx/Effects';
 import { PlayerController } from '../player/PlayerController';
 import { PlayerCamera } from '../player/PlayerCamera';
+import { PlayerHealth } from '../player/PlayerHealth';
 import { PostProcessing } from '../render/PostProcessing';
 import { Renderer } from '../render/Renderer';
+import { DamageIndicator } from '../ui/DamageIndicator';
 import { DebugOverlay } from '../ui/DebugOverlay';
 import { Hud } from '../ui/Hud';
 import { LoadingScreen } from '../ui/LoadingScreen';
@@ -50,6 +58,12 @@ export class Game {
   private weapons!: WeaponSystem;
   private pickups!: Pickups;
   private hud!: Hud;
+  private nav!: Navigation;
+  private enemies!: EnemyManager;
+  private health!: PlayerHealth;
+  private damageUi!: DamageIndicator;
+  /** Game time of the player's last shot (enemies notice muzzle flashes). */
+  private lastPlayerShot = -99;
   /** Smoothed sun visibility at the camera (canopy, roofs) for the view model and particles. */
   private sunVis = 1;
   private skyVis = 1;
@@ -107,6 +121,8 @@ export class Game {
     this.post.setSize(this.renderer.width, this.renderer.height);
 
     this.createCombat();
+    loading.set(0.92, 'Fiender och navigering');
+    await this.createEnemies();
 
     // Warm up: place camera, fill vegetation buffers and compile shaders before the first frame.
     this.playerCamera.update(0, this.input, this.player, false);
@@ -114,10 +130,12 @@ export class Game {
     loading.set(0.94, 'Kompilerar shaders');
     this.viewmodel.prewarm(true);
     this.projectiles.prewarm(true);
+    this.enemies.renderer.prewarm(true);
     await this.renderer.webgl.compileAsync(this.scene, this.camera);
     await this.renderer.webgl.compileAsync(this.viewScene, this.viewCamera);
     this.viewmodel.prewarm(false);
     this.projectiles.prewarm(false);
+    this.enemies.renderer.prewarm(false);
     this.world.textures.finish();
     loading.set(1, 'Klar');
     loading.hide();
@@ -187,6 +205,65 @@ export class Game {
     this.scene.add(this.pickups.crates, this.pickups.cans);
 
     this.hud = new Hud(this.container, this.events);
+  }
+
+  /** Player health, the navigation mesh, cover and the enemy squads. */
+  private async createEnemies(): Promise<void> {
+    const world = this.world;
+    const events = this.events;
+    this.health = new PlayerHealth(this.player, events);
+    this.damage.register(this.health);
+    const info = this.physics.getInfo(this.player.collider);
+    if (info) info.owner = this.health;
+    this.damageUi = new DamageIndicator(this.container, events);
+
+    const spawns = createSquadSpawns({ heightAt: (x, z) => world.heightAt(x, z), grassAt: (x, z) => world.vegetation.grassAt(x, z), village: world.village });
+    const source = collectNavSource(this.physics, { heights: world.terrain.heights, waterDepth: (x, z) => world.waterDepth(x, z) });
+    // Cover is extracted before the source buffers move to the navigation worker.
+    const cover = CoverIndex.build(source.obstacles, world.village.cover);
+    const interest = [...Object.values(POI), ...spawns.flatMap((s) => s.members.map((m) => ({ x: m.position.x, z: m.position.z })))];
+    this.nav = await Navigation.create(source, interest);
+
+    const difficulty = DIFFICULTY[this.settings.values.difficulty];
+    this.enemies = new EnemyManager({
+      physics: this.physics,
+      nav: this.nav,
+      cover,
+      effects: this.effects,
+      events,
+      damage: this.damage,
+      patcher: world.patcher,
+      textures: { fabric: world.textures.get('fabric', 256), skin: world.textures.get('skin', 256) },
+      world: {
+        heightAt: (x, z) => world.heightAt(x, z),
+        waterSurfaceAt: (x, z) => world.water.surfaceAt(x, z),
+        sightOcclusion: (a, b) => world.vegetation.sightOcclusion(a, b),
+        grassAt: (x, z) => world.vegetation.grassAt(x, z),
+      },
+      difficulty,
+      playerCollider: this.player.collider,
+    });
+    for (const s of spawns) this.enemies.spawnSquad(s);
+    this.scene.add(this.enemies.renderer.root);
+
+    this.player.onStep = (step) =>
+      events.emit('footstep', { position: step.position, surface: step.surface, intensity: step.intensity, byPlayer: true });
+    events.on('shot', (s) => {
+      if (s.byPlayer) this.lastPlayerShot = this.time;
+    });
+    events.on('playerHit', (h) => {
+      this.playerCamera.addShake(0.2 + Math.min(0.8, h.amount / 35));
+      // Flinch (degrees): a sharp kick that mostly recovers.
+      this.playerCamera.addRecoil((0.6 + Math.random() * 0.6) * DEG2RAD, (Math.random() - 0.5) * 1.4 * DEG2RAD, 6);
+    });
+    events.on('nearMiss', (n) => this.playerCamera.addShake(0.06 + 0.1 * (1 - n.distance / 2.5)));
+    events.on('playerDied', () => {
+      this.player.trySetStance('prone');
+      this.player.enabled = false;
+      // The weapon falls from view along with the crosshair and ammunition read-out.
+      this.viewScene.visible = false;
+      this.hud.root.classList.add('dead');
+    });
   }
 
   start(): void {
@@ -273,6 +350,10 @@ export class Game {
       weapon: this.weapons.current,
       hud: this.weapons.hud,
       projectiles: this.projectiles.count,
+      health: Math.round(this.health.health),
+      alive: this.health.alive,
+      enemies: this.enemies.stats,
+      nav: { built: this.nav.builtTiles, total: this.nav.totalTiles, ms: Math.round(this.nav.buildMs), errors: this.nav.errors },
     };
   }
 
@@ -314,25 +395,42 @@ export class Game {
       this.settings.update({ showFps: this.debug.visible });
     }
 
+    const alive = this.health.alive;
     if (playing) {
       this.player.update(dt, this.input, this.playerCamera.yaw);
       this.physics.step(dt);
     }
-    this.playerCamera.update(dt, this.input, this.player, playing);
+    this.playerCamera.update(dt, this.input, this.player, playing && alive);
     if (this.freeCam) {
       this.camera.position.copy(this.freeCam.position);
       this.camera.rotation.set(this.freeCam.pitch, this.freeCam.yaw, 0, 'YXZ');
       this.camera.updateMatrixWorld();
     }
     const simDt = playing ? dt : 0;
-    this.weapons.update(simDt, this.input, playing);
+    this.weapons.update(simDt, this.input, playing && alive);
     this.projectiles.update(simDt);
-    this.pickups.update(this.camera, playing && this.input.wasPressed('interact'), this.weapons);
+    this.pickups.update(this.camera, playing && alive && this.input.wasPressed('interact'), this.weapons);
+    this.health.update(simDt);
+    this.nav.update(dt, this.player.position);
+    const fog = this.world.environment.fog;
+    this.enemies.perception.light = (this.settings.values.timeOfDay === 'dusk' ? 0.72 : 1) * (1 - this.world.weather.wetness * 0.15);
+    this.enemies.setPlayer({
+      position: this.player.position,
+      eye: this.player.getEyePosition(this.tmpV),
+      height: this.player.shape.height,
+      stance: this.player.stance,
+      speed: this.player.horizontalSpeed,
+      sprinting: this.player.sprinting,
+      sinceShot: this.time - this.lastPlayerShot,
+      alive,
+    });
+    this.enemies.update(simDt, this.camera, fog.density);
     this.world.update(dt, this.camera, this.time);
     this.post.updateSun(this.world.environment.sunDirection, 1);
     this.updateCombatLighting(dt);
     this.effects.update(simDt, this.camera, this.particleLight, this.world.environment.fog.color, this.world.environment.fog.density, this.renderer.height);
     this.hud.update(dt, this.weapons.hud, this.camera.fov, this.renderer.height, this.pickups.prompt);
+    this.damageUi.update(dt, this.camera, this.health.health, this.health.max, this.health.alive);
     this.input.endFrame();
   }
 }

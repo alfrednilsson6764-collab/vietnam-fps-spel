@@ -41,6 +41,13 @@ export interface Exclusion {
 type SpeciesId = 'emergent' | 'canopy' | 'sapling' | 'palm' | 'bamboo' | 'shrub' | 'bigleaf' | 'fern' | 'grass' | 'rice' | 'rock' | 'log';
 
 /** Scatter grid cell size per species (metres); also used to size the instance buffers. */
+/** Accumulated plant occlusion per 4 m cell that counts as fully dense jungle. */
+const FOLIAGE_FULL = 0.6;
+/** Sight extinction per metre through fully dense jungle (≈75 % hidden after 10 m). */
+const FOLIAGE_EXTINCTION = 0.14;
+/** Extinction per metre through tall grass for sight lines below ~1.6 m. */
+const GRASS_EXTINCTION = 0.2;
+
 const CELL_SIZE: Record<SpeciesId, number> = {
   emergent: 15,
   canopy: 7.5,
@@ -208,7 +215,15 @@ export class Vegetation {
       sp.total++;
     };
 
-    const scatter = (id: SpeciesId, prob: (x: number, z: number) => number, place: (sp: SpeciesRuntime, x: number, z: number) => void): void => {
+    const gridN = WORLD_SIZE / 4;
+    this.foliageDensity.fill(0);
+    /** `occlusion`: how much one plant blocks sight at eye height (feeds the foliage density grid). */
+    const scatter = (
+      id: SpeciesId,
+      prob: (x: number, z: number) => number,
+      place: (sp: SpeciesRuntime, x: number, z: number) => void,
+      occlusion = 0,
+    ): void => {
       const sp = this.species.find((r) => r.def.id === id) as SpeciesRuntime;
       const cell = CELL_SIZE[id];
       const n = Math.floor(WORLD_SIZE / cell);
@@ -220,6 +235,10 @@ export class Vegetation {
           const pr = prob(x, z);
           if (pr <= 0 || rng.next() > pr) continue;
           place(sp, x, z);
+          if (occlusion > 0) {
+            const gi = clamp(Math.floor((z + HALF_WORLD) / 4), 0, gridN - 1) * gridN + clamp(Math.floor((x + HALF_WORLD) / 4), 0, gridN - 1);
+            this.foliageDensity[gi] = (this.foliageDensity[gi] as number) + occlusion;
+          }
         }
       }
     };
@@ -254,7 +273,7 @@ export class Vegetation {
       const sc = rng.range(0.75, 1.25);
       add(sp, x, z, sc, rng.range(0, Math.PI * 2), 0.25);
       treeCollider(x, z, 0.68 * sc, 10);
-    });
+    }, 0.1);
     // Mid canopy trees.
     scatter('canopy', (x, z) => {
       const j = t.jungleAt(x, z);
@@ -265,7 +284,7 @@ export class Vegetation {
       const sc = rng.range(0.7, 1.3);
       add(sp, x, z, sc, rng.range(0, Math.PI * 2), 0.3);
       treeCollider(x, z, 0.4 * sc, 7);
-    });
+    }, 0.15 / (0.7 + density * 0.3));
     // Young trees fill the middle layer and break up long sight lines.
     scatter('sapling', (x, z) => {
       const j = t.jungleAt(x, z);
@@ -276,7 +295,7 @@ export class Vegetation {
       const sc = rng.range(0.7, 1.25);
       add(sp, x, z, sc, rng.range(0, Math.PI * 2), 0.3, rng.range(-0.06, 0.06));
       treeCollider(x, z, 0.14 * sc, 4);
-    });
+    }, 0.45 / (0.6 + density * 0.4));
     // Palms: river banks, paddy edges, village surroundings and scattered in the jungle.
     scatter('palm', (x, z) => {
       const { d, w } = riverInfo(x, z);
@@ -293,7 +312,7 @@ export class Vegetation {
       const sc = rng.range(0.8, 1.2);
       add(sp, x, z, sc, rng.range(0, Math.PI * 2), 0.2);
       treeCollider(x, z, 0.26 * sc, 6);
-    });
+    }, 0.1);
     // Bamboo thickets near water and the village.
     scatter('bamboo', (x, z) => {
       const { d, w } = riverInfo(x, z);
@@ -302,7 +321,7 @@ export class Vegetation {
     }, (sp, x, z) => {
       add(sp, x, z, rng.range(0.8, 1.2), rng.range(0, Math.PI * 2), 0.2);
       treeCollider(x, z, 0.9, 6);
-    });
+    }, 0.6);
     // Understory.
     const under = (minTrail: number) => (x: number, z: number): number => {
       const { d, w } = riverInfo(x, z);
@@ -310,9 +329,9 @@ export class Vegetation {
       return t.jungleAt(x, z);
     };
     const underDensity = 0.5 + density * 0.5;
-    scatter('shrub', (x, z) => under(2.2)(x, z) * 0.62 * underDensity, (sp, x, z) => add(sp, x, z, rng.range(0.7, 1.5), rng.range(0, 6.28), 0.35));
-    scatter('bigleaf', (x, z) => under(2)(x, z) * 0.42 * underDensity + (1 - smoothstep(55, 90, villageDist(x, z))) * 0.12, (sp, x, z) => add(sp, x, z, rng.range(0.7, 1.6), rng.range(0, 6.28), 0.3));
-    scatter('fern', (x, z) => under(1.6)(x, z) * 0.72 * underDensity, (sp, x, z) => add(sp, x, z, rng.range(0.7, 1.5), rng.range(0, 6.28), 0.35));
+    scatter('shrub', (x, z) => under(2.2)(x, z) * 0.62 * underDensity, (sp, x, z) => add(sp, x, z, rng.range(0.7, 1.5), rng.range(0, 6.28), 0.35), 0.35 / underDensity);
+    scatter('bigleaf', (x, z) => under(2)(x, z) * 0.42 * underDensity + (1 - smoothstep(55, 90, villageDist(x, z))) * 0.12, (sp, x, z) => add(sp, x, z, rng.range(0.7, 1.6), rng.range(0, 6.28), 0.3), 0.4 / underDensity);
+    scatter('fern', (x, z) => under(1.6)(x, z) * 0.72 * underDensity, (sp, x, z) => add(sp, x, z, rng.range(0.7, 1.5), rng.range(0, 6.28), 0.35), 0.08 / underDensity);
     // Elephant grass in open ground (clearings, paddy surroundings, river banks, LZ edges).
     scatter('grass', (x, z) => {
       const { d, w } = riverInfo(x, z);
@@ -429,13 +448,28 @@ export class Vegetation {
     return Math.max(d, this.preset.vegetationDistance * (def.minDistanceScale ?? 0));
   }
 
+  /**
+   * Normalises the per-cell plant occlusion accumulated during scattering (dense jungle ≈ 1) and
+   * softens it with a 3×3 blur, since plants spread across cell borders.
+   */
   private buildFoliageDensity(): void {
     const n = WORLD_SIZE / 4;
+    const raw = this.foliageDensity.slice();
     for (let z = 0; z < n; z++) {
       for (let x = 0; x < n; x++) {
-        const wx = x * 4 - HALF_WORLD + 2;
-        const wz = z * 4 - HALF_WORLD + 2;
-        this.foliageDensity[z * n + x] = this.terrain.jungleAt(wx, wz);
+        let sum = 0;
+        let count = 0;
+        for (let dz = -1; dz <= 1; dz++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const xx = x + dx;
+            const zz = z + dz;
+            if (xx < 0 || zz < 0 || xx >= n || zz >= n) continue;
+            sum += raw[zz * n + xx] as number;
+            count++;
+          }
+        }
+        const v = (raw[z * n + x] as number) * 0.5 + (sum / count) * 0.5;
+        this.foliageDensity[z * n + x] = Math.min(1, v / FOLIAGE_FULL);
       }
     }
   }
@@ -473,9 +507,10 @@ export class Vegetation {
       const above = y - ground;
       const foliage = (this.foliageDensity[gz * n + gx] as number) * (above < 6 ? 1 : 0.3);
       const grass = (this.grassCover[gz * n + gx] as number) * (above < 1.6 ? 1 : 0);
-      acc += (foliage * 0.085 + grass * 0.12) * (dist / steps);
+      acc += (foliage * FOLIAGE_EXTINCTION + grass * GRASS_EXTINCTION) * (dist / steps);
     }
-    return clamp(acc, 0, 1);
+    // Beer–Lambert style: each metre of foliage removes a fraction of what is still visible.
+    return 1 - Math.exp(-acc);
   }
 
   // ------------------------------------------------------------------ runtime

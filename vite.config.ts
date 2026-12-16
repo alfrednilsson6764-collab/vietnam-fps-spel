@@ -19,6 +19,10 @@ export default defineConfig({
       },
     },
   },
+  // The navigation worker loads Recast with a dynamic import, which needs ES module workers.
+  worker: {
+    format: 'es',
+  },
   server: {
     host: true,
   },

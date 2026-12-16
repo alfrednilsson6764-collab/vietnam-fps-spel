@@ -287,3 +287,124 @@ body {
 .hud-toast.show {
   opacity: 1;
 }
+
+/* ------------------------------------------------------------------ damage feedback */
+
+.dmg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 19;
+}
+
+.dmg-vignette,
+.dmg-flash,
+.dmg-suppress {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+
+.dmg-vignette {
+  background: radial-gradient(ellipse at center, rgb(90 0 0 / 0%) 38%, rgb(110 6 4 / 55%) 72%, rgb(60 0 0 / 92%) 100%);
+}
+
+.dmg-flash {
+  background: radial-gradient(ellipse at center, rgb(160 10 5 / 8%) 30%, rgb(170 14 8 / 55%) 100%);
+}
+
+.dmg-suppress {
+  background: radial-gradient(ellipse at center, rgb(0 0 0 / 0%) 45%, rgb(0 0 0 / 70%) 100%);
+}
+
+.dmg-arcs {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+}
+
+.dmg-arc {
+  position: absolute;
+  left: -150px;
+  top: -150px;
+  width: 300px;
+  height: 300px;
+  border-radius: 50%;
+  border: 7px solid transparent;
+  border-top-color: rgb(210 35 25 / 90%);
+  filter: drop-shadow(0 0 4px rgb(120 0 0 / 80%));
+  mask-image: linear-gradient(to right, transparent 22%, #000 40%, #000 60%, transparent 78%);
+  opacity: 0;
+}
+
+.health {
+  position: absolute;
+  left: 28px;
+  bottom: 28px;
+  width: 210px;
+  color: var(--paper);
+  text-shadow: 0 1px 2px rgb(0 0 0 / 80%);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.health-track {
+  margin-top: 4px;
+  height: 7px;
+  background: rgb(0 0 0 / 45%);
+  border: 1px solid rgb(235 230 210 / 35%);
+}
+
+.health-fill {
+  height: 100%;
+  width: 100%;
+  background: rgb(214 205 170 / 90%);
+  transition: width 0.15s linear;
+}
+
+.health.low .health-fill {
+  background: rgb(200 60 40 / 95%);
+}
+
+.death {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(ellipse at center, rgb(40 0 0 / 55%), rgb(5 0 0 / 92%));
+  opacity: 0;
+  transition: opacity 1.6s ease;
+  color: var(--paper);
+  text-shadow: 0 2px 6px rgb(0 0 0 / 90%);
+}
+
+.death.show {
+  opacity: 1;
+}
+
+.death-title {
+  font-size: 44px;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+}
+
+.death-sub {
+  margin-top: 10px;
+  font-size: 15px;
+  letter-spacing: 0.12em;
+  opacity: 0.8;
+}
+
+/* Dead: no crosshair, weapon read-out or hints. */
+.hud.dead .crosshair,
+.hud.dead .hitmarker,
+.hud.dead .weapon-panel,
+.hud.dead .hud-hint,
+.hud.dead .hud-prompt {
+  display: none;
+}
