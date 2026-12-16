@@ -370,7 +370,54 @@ export class EnemyManager implements EnemyMover {
     r.end();
   }
 
+  // ---------------------------------------------------------------- orders
+
+  /** Spawns a squad that advances on `target` straight away (extraction waves). */
+  spawnAssault(spec: SquadSpawn, target: Vector3): Squad {
+    const squad = this.spawnSquad(spec);
+    for (const e of squad.members) this.ai.assault(e, target);
+    return squad;
+  }
+
+  /** Sends the mobile survivors of a zone after `target` (counter-attack). */
+  hunt(zone: SquadSpawn['zone'], target: Vector3): void {
+    for (const [s, z] of this.zones) {
+      if (z !== zone) continue;
+      for (const e of s.members) this.ai.assault(e, target);
+    }
+  }
+
+  /** Every enemy loses track of the player (used when respawning at a checkpoint). */
+  forgetPlayer(): void {
+    for (const e of this.enemies) this.ai.forget(e);
+    for (const s of this.squads) s.known = false;
+  }
+
   // ---------------------------------------------------------------- queries
+
+  /** The living enemy of a zone closest to `p`, or null. */
+  nearestInZone(zone: SquadSpawn['zone'], p: Vector3): Enemy | null {
+    let best: Enemy | null = null;
+    let bd = Infinity;
+    for (const [s, z] of this.zones) {
+      if (z !== zone) continue;
+      for (const e of s.members) {
+        if (!e.alive) continue;
+        const d = e.position.distanceToSquared(p);
+        if (d < bd) {
+          bd = d;
+          best = e;
+        }
+      }
+    }
+    return best;
+  }
+
+  /** Living members of the named squad (-1 if there is no such squad). */
+  aliveInSquad(name: string): number {
+    const s = this.squads.find((q) => q.name === name);
+    return s ? s.aliveCount : -1;
+  }
 
   /** Enemies alive in the given zone (for mission objectives). */
   aliveInZone(zone: SquadSpawn['zone']): number {

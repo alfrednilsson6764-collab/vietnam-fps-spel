@@ -249,3 +249,47 @@ function findGrass(w: SpawnWorld, centre: P2, radius: number, count: number, avo
   }
   return out;
 }
+
+/** Approach directions (radians, 0 = +X) and sizes of the waves that attack the extraction LZ. */
+const WAVES: { name: string; angles: number[]; size: number; weapons: EnemyWeaponId[] }[] = [
+  // From the south-west: the way the player came.
+  { name: 'Motanfall Syd', angles: [1.95, 2.25], size: 3, weapons: ['ak47', 'ak47', 'sks'] },
+  // From the east along the ridge.
+  { name: 'Motanfall Öst', angles: [0.15, -0.25], size: 4, weapons: ['ak47', 'rpd', 'ak47', 'sks'] },
+  // Pincer: west and south-east at once.
+  { name: 'Motanfall Väst', angles: [3.05, 1.2], size: 4, weapons: ['ak47', 'ak47', 'sks', 'ak47'] },
+];
+
+export const WAVE_COUNT = WAVES.length;
+
+/**
+ * An extraction counter-attack: a squad that forms up 85–115 m from `centre` in the wave's approach
+ * directions (snapped to the navigation mesh) and is then ordered to advance by the mission.
+ */
+export function createAssaultWave(
+  index: number,
+  centre: P2,
+  heightAt: (x: number, z: number) => number,
+  snap: (p: Vector3, out: Vector3) => boolean,
+): SquadSpawn | null {
+  const wave = WAVES[index];
+  if (!wave) return null;
+  const members: EnemySpawn[] = [];
+  const out = new Vector3();
+  for (let i = 0; i < wave.size; i++) {
+    const base = wave.angles[i % wave.angles.length] as number;
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const a = base + rng.range(-0.25, 0.25);
+      const r = rng.range(85, 115);
+      const x = Math.max(-455, Math.min(455, centre.x + Math.cos(a) * r));
+      const z = Math.max(-455, Math.min(455, centre.z + Math.sin(a) * r));
+      const p = new Vector3(x, heightAt(x, z), z);
+      if (!snap(p, out)) continue;
+      if (members.some((m) => m.position.distanceTo(out) < 3)) continue;
+      const facing = Math.atan2(centre.x - out.x, centre.z - out.z);
+      members.push({ position: out.clone(), facing, role: 'patrol', look: appearance('dark', wave.weapons[i % wave.weapons.length] as EnemyWeaponId) });
+      break;
+    }
+  }
+  return members.length > 0 ? { name: wave.name, zone: 'extraction', members } : null;
+}

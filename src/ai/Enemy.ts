@@ -62,6 +62,8 @@ export class Enemy implements Damageable {
   /** Where the enemy believes the threat is. */
   readonly threat = new Vector3();
   threatKnown = false;
+  /** Ordered to advance on a position (counter-attack, extraction waves): never gives up searching. */
+  assault = false;
   /** Time since the player was last seen by this enemy. */
   lastSeen = Infinity;
   /** True while the player is visible this perception tick. */

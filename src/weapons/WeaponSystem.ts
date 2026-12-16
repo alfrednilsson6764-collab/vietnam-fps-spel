@@ -172,6 +172,22 @@ export class WeaponSystem {
     return add;
   }
 
+  /** Refills every weapon to at least its starting load and cancels reloads (checkpoint respawn). */
+  restock(): void {
+    for (const s of Object.values(this.slots) as Slot[]) {
+      if (s.def.kind !== 'thrown') s.mag = s.def.magazine;
+      s.reserve = Math.max(s.reserve, s.def.reserveStart);
+    }
+    this.reload = null;
+    this.tube = null;
+    this.cycle = null;
+    this.autoReload = -1;
+    if (this.throwT !== null) {
+      this.throwT = null;
+      this.d.viewmodel.setWeapon(this.throwPrev);
+    }
+  }
+
   /** True when any weapon could take more ammunition. */
   needsAmmo(): boolean {
     return (Object.values(this.slots) as Slot[]).some((s) => s.owned && s.reserve < s.def.reserveMax);

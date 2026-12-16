@@ -166,6 +166,45 @@ export class EnemyAI {
     this.enterCombat(e);
   }
 
+  /** Orders a mobile enemy to advance on `target` (counter-attacks, extraction waves). */
+  assault(e: Enemy, target: Vector3): void {
+    if (!e.alive || e.isStatic) return;
+    e.assault = true;
+    e.threat.copy(target);
+    e.threatKnown = true;
+    e.squad.lastKnown.copy(target);
+    e.squad.known = true;
+    if (COMBAT.has(e.state)) return;
+    e.awareness = Math.max(e.awareness, 0.7);
+    e.state = 'search';
+    e.stateTime = 0;
+    e.searchCount = 0;
+    e.waitTimer = 0;
+    e.hasMoveTarget = false;
+  }
+
+  /** Loses track of the player (after a checkpoint respawn): combat turns into a search. */
+  forget(e: Enemy): void {
+    if (!e.alive) return;
+    e.lastSeen = 99;
+    e.seesPlayer = false;
+    e.awareness = Math.min(e.awareness, 0.5);
+    e.squad.lastContact = -Infinity;
+    if (!COMBAT.has(e.state)) return;
+    if (e.squad.flanker === e) e.squad.flanker = null;
+    this.releaseCover(e);
+    e.stateTime = 0;
+    if (e.isStatic || e.role === 'ambush') {
+      e.state = 'idle';
+      e.waitTimer = 0;
+    } else {
+      e.state = 'search';
+      e.searchCount = 0;
+      e.waitTimer = rand(1, 3);
+      e.hasMoveTarget = false;
+    }
+  }
+
   private enterCombat(e: Enemy): void {
     const c = this.ctx;
     e.state = 'attack';
@@ -518,7 +557,7 @@ export class EnemyAI {
       e.targetAimYaw = e.input.yaw + Math.sin(e.scanPhase * 1.3) * 0.9;
     }
     e.targetAimPitch = -0.05;
-    if (e.stateTime > 45) {
+    if (e.stateTime > 45 && !e.assault) {
       e.state = 'idle';
       e.awareness = 0.3;
       e.waitTimer = 0;
@@ -531,12 +570,18 @@ export class EnemyAI {
         return;
       }
       e.searchCount++;
-      if (e.searchCount > 4) {
+      if (e.searchCount > 4 && !e.assault) {
         e.stateTime = 99;
         return;
       }
-      e.waitTimer = rand(1.5, 3.5);
       const centre = e.squad.known ? e.squad.lastKnown : e.threat;
+      if (e.assault) {
+        // Advancing: short pauses, tighter spread around the objective, quicker pace.
+        e.waitTimer = rand(0.4, 1.4);
+        if (c.nav.randomPointAround(centre, 9, tmp2)) c.mover.moveTo(e, tmp2, SPEED.advance);
+        return;
+      }
+      e.waitTimer = rand(1.5, 3.5);
       if (c.nav.randomPointAround(centre, 16, tmp2)) c.mover.moveTo(e, tmp2, SPEED.search * 0.8);
     }
   }

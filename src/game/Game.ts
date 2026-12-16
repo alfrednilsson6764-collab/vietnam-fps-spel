@@ -11,7 +11,7 @@ import type { GameEvents } from '../core/GameEvents';
 import { Input } from '../core/Input';
 import { clamp, DEG2RAD } from '../core/math';
 import { Group, groups, Physics } from '../core/Physics';
-import { Settings } from '../core/Settings';
+import { type GameSettings, Settings } from '../core/Settings';
 import { Effects } from '../fx/Effects';
 import { PlayerController } from '../player/PlayerController';
 import { PlayerCamera } from '../player/PlayerCamera';
@@ -22,16 +22,30 @@ import { DamageIndicator } from '../ui/DamageIndicator';
 import { DebugOverlay } from '../ui/DebugOverlay';
 import { Hud } from '../ui/Hud';
 import { LoadingScreen } from '../ui/LoadingScreen';
+import { Menus } from '../ui/Menus';
+import { ObjectiveHud } from '../ui/ObjectiveHud';
 import { Pickups } from '../weapons/Pickups';
 import { Projectiles } from '../weapons/Projectiles';
 import { Viewmodel } from '../weapons/Viewmodel';
 import { SLOT_WEAPONS, type WeaponId } from '../weapons/weaponConfig';
 import { createViewMaterials } from '../weapons/WeaponModels';
 import { WeaponSystem } from '../weapons/WeaponSystem';
+import { Helicopter } from '../world/Helicopter';
 import { POI } from '../world/Layout';
 import { World } from '../world/World';
+import { INSERTION_PAD, INSERTION_YAW, Mission } from './Mission';
 
-export type GameState = 'loading' | 'menu' | 'playing' | 'paused';
+/**
+ * `menu`: main menu over a slow camera orbit of the LZ. `playing` / `paused`. `dead`: death screen
+ * buttons. `extracting`: the closing flight in the helicopter. `won`: debrief screen.
+ */
+export type GameState = 'loading' | 'menu' | 'playing' | 'paused' | 'dead' | 'extracting' | 'won';
+
+/** Seconds of the death overlay before the buttons appear. */
+const DEATH_DELAY = 2.8;
+/** Seconds of the extraction flight before the debrief. */
+const EXTRACT_FADE = 11;
+const EXTRACT_END = 12.6;
 
 /** Top-level orchestrator: owns all systems and the main loop. */
 export class Game {
@@ -62,6 +76,19 @@ export class Game {
   private enemies!: EnemyManager;
   private health!: PlayerHealth;
   private damageUi!: DamageIndicator;
+  private helicopter!: Helicopter;
+  private mission!: Mission;
+  private objectives!: ObjectiveHud;
+  private menus!: Menus;
+  private fade!: HTMLElement;
+  /** Counts down from DEATH_DELAY after dying. */
+  private deathTimer = 0;
+  /** Seconds of invulnerability left after a checkpoint respawn. */
+  private spawnProtect = 0;
+  private extractTime = 0;
+  private extractYaw0 = 0;
+  /** Test mode (?autoplay): no pointer lock. */
+  private unlocked = false;
   /** Game time of the player's last shot (enemies notice muzzle flashes). */
   private lastPlayerShot = -99;
   /** Smoothed sun visibility at the camera (canopy, roofs) for the view model and particles. */
@@ -92,7 +119,7 @@ export class Game {
     this.debug = new DebugOverlay(container);
     this.debug.setVisible(this.settings.values.showFps);
     this.input.onPointerLockLost = () => {
-      if (this.state === 'playing') this.state = 'paused';
+      if (this.state === 'playing') this.pause();
     };
   }
 
@@ -123,6 +150,7 @@ export class Game {
     this.createCombat();
     loading.set(0.92, 'Fiender och navigering');
     await this.createEnemies();
+    this.createMission();
 
     // Warm up: place camera, fill vegetation buffers and compile shaders before the first frame.
     this.playerCamera.update(0, this.input, this.player, false);
@@ -131,6 +159,7 @@ export class Game {
     this.viewmodel.prewarm(true);
     this.projectiles.prewarm(true);
     this.enemies.renderer.prewarm(true);
+    this.helicopter.root.visible = true;
     await this.renderer.webgl.compileAsync(this.scene, this.camera);
     await this.renderer.webgl.compileAsync(this.viewScene, this.viewCamera);
     this.viewmodel.prewarm(false);
@@ -139,7 +168,7 @@ export class Game {
     this.world.textures.finish();
     loading.set(1, 'Klar');
     loading.hide();
-    this.state = 'menu';
+    this.showMainMenu();
   }
 
   /** Weapons, effects, damage and the HUD. */
@@ -258,6 +287,8 @@ export class Game {
     });
     events.on('nearMiss', (n) => this.playerCamera.addShake(0.06 + 0.1 * (1 - n.distance / 2.5)));
     events.on('playerDied', () => {
+      this.deathTimer = DEATH_DELAY;
+      this.objectives?.setVisible(false);
       this.player.trySetStance('prone');
       this.player.enabled = false;
       // The weapon falls from view along with the crosshair and ammunition read-out.
@@ -266,19 +297,191 @@ export class Game {
     });
   }
 
+  /** Helicopter, mission flow, objective HUD, menus and live settings. */
+  private createMission(): void {
+    const world = this.world;
+    this.helicopter = new Helicopter(world.patcher, {
+      heightAt: (x, z) => world.heightAt(x, z),
+      waterSurfaceAt: (x, z) => world.water.surfaceAt(x, z),
+    });
+    this.scene.add(this.helicopter.root);
+    const smoke = this.effects.smoke;
+    this.mission = new Mission({
+      events: this.events,
+      enemies: this.enemies,
+      helicopter: this.helicopter,
+      heightAt: (x, z) => world.heightAt(x, z),
+      snapToNav: (p, out) => this.nav.closestPoint(p, out, true) !== null,
+      smoke: (p) => smoke.spawn(p),
+    });
+    this.mission.onBoarded = () => this.startExtraction();
+    this.objectives = new ObjectiveHud(this.container, this.events);
+    this.fade = document.createElement('div');
+    this.fade.className = 'fade';
+    this.container.appendChild(this.fade);
+    this.menus = new Menus(this.container, this.settings, {
+      start: () => void this.startMission(),
+      resume: () => void this.resume(),
+      checkpoint: () => this.respawn(),
+      restart: () => window.location.reload(),
+      mainMenu: () => window.location.reload(),
+    });
+    this.settings.onChange((v, changed) => this.applySettings(v, changed));
+  }
+
+  private applySettings(v: Readonly<GameSettings>, changed: (keyof GameSettings)[]): void {
+    for (const key of changed) {
+      switch (key) {
+        case 'fov':
+          this.playerCamera.baseFov = v.fov;
+          break;
+        case 'sensitivity':
+          this.playerCamera.sensitivity = v.sensitivity;
+          break;
+        case 'invertY':
+          this.playerCamera.invertY = v.invertY;
+          break;
+        case 'difficulty':
+          this.enemies.setDifficulty(DIFFICULTY[v.difficulty]);
+          break;
+        case 'timeOfDay':
+          this.world.environment.setTimeOfDay(v.timeOfDay);
+          break;
+        case 'rain':
+          this.world.weather.setRain(v.rain);
+          break;
+        case 'showFps':
+          this.debug.setVisible(v.showFps);
+          break;
+        default:
+          // Graphics quality applies after a reload; volumes are read by the audio system.
+          break;
+      }
+    }
+  }
+
+  /** Main menu over the insertion helicopter at the LZ. */
+  private showMainMenu(): void {
+    this.state = 'menu';
+    const pad = new Vector3(INSERTION_PAD.x, 0, INSERTION_PAD.z);
+    this.helicopter.parkAt(pad, INSERTION_YAW, 0.25);
+    this.setHudVisible(false);
+    this.menus.show('main');
+  }
+
+  private setHudVisible(v: boolean): void {
+    this.hud.setVisible(v);
+    this.damageUi.setVisible(v);
+    this.objectives.setVisible(v);
+  }
+
+  /** Starts the mission from the main menu (pointer lock needs the click that called this). */
+  private async startMission(): Promise<void> {
+    if (this.state !== 'menu') return;
+    this.menus.show('none');
+    this.setHudVisible(true);
+    this.state = 'playing';
+    this.mission.start(this.player.position, this.playerCamera.yaw);
+    if (!this.unlocked) await this.input.lock();
+  }
+
+  private pause(): void {
+    if (this.state !== 'playing') return;
+    this.state = 'paused';
+    this.input.unlock();
+    this.menus.show('pause');
+  }
+
+  private async resume(): Promise<void> {
+    if (this.state !== 'paused') return;
+    this.menus.show('none');
+    this.state = 'playing';
+    if (this.unlocked) return;
+    await this.input.lock();
+    // The browser refuses to re-lock right after Esc; stay paused until the next click.
+    if (!this.input.isLocked && this.state === 'playing') {
+      this.state = 'paused';
+      this.menus.show('pause');
+    }
+  }
+
+  /** Back to the last checkpoint with full health and restocked weapons. */
+  private respawn(): void {
+    if (this.state !== 'dead') return;
+    const cp = this.mission.checkpoint;
+    this.player.teleport(this.tmpV.copy(cp.position).setY(this.world.heightAt(cp.position.x, cp.position.z) + 0.1));
+    this.player.enabled = true;
+    this.player.trySetStance('stand');
+    this.playerCamera.yaw = cp.yaw;
+    this.playerCamera.pitch = 0;
+    this.health.reset();
+    this.health.invulnerable = true;
+    this.spawnProtect = 3;
+    this.weapons.restock();
+    this.viewScene.visible = true;
+    this.hud.root.classList.remove('dead');
+    this.mission.respawned();
+    this.objectives.setVisible(true);
+    this.menus.show('none');
+    this.fadeFlash();
+    this.state = 'playing';
+    if (!this.unlocked) void this.input.lock();
+  }
+
+  /** Brief black fade (respawn). */
+  private fadeFlash(): void {
+    this.fade.style.transition = 'none';
+    this.fade.classList.add('on');
+    void this.fade.offsetWidth;
+    this.fade.style.transition = '';
+    this.fade.classList.remove('on');
+  }
+
+  /** The player is aboard: fly out over the jungle, then the debrief. */
+  private startExtraction(): void {
+    this.state = 'extracting';
+    this.extractTime = 0;
+    this.player.enabled = false;
+    this.health.invulnerable = true;
+    this.viewScene.visible = false;
+    this.hud.setVisible(false);
+    this.damageUi.setVisible(false);
+    this.objectives.root.classList.add('cinematic');
+    const heli = this.helicopter;
+    // Sit in the left door looking out.
+    const out = new Vector3(Math.cos(heli.yaw), 0, -Math.sin(heli.yaw));
+    this.playerCamera.yaw = Math.atan2(-out.x, -out.z);
+    this.playerCamera.pitch = -0.12;
+    this.extractYaw0 = heli.yaw;
+    const ex = POI.extraction;
+    const h = (x: number, z: number, agl: number): Vector3 => new Vector3(x, Math.max(this.world.heightAt(x, z), 0) + agl, z);
+    heli.liftOff(10, () => heli.fly([h(ex.x - 50, ex.z + 70, 35), h(ex.x - 170, ex.z + 260, 65), h(-120, 120, 95), h(-650, 420, 140)], () => heli.hide(), 0));
+  }
+
+  private finishExtraction(): void {
+    this.state = 'won';
+    this.input.unlock();
+    this.objectives.setVisible(false);
+    const st = this.mission.stats;
+    this.menus.showWin({
+      time: st.time,
+      kills: st.kills,
+      headshots: st.headshots,
+      accuracy: this.mission.accuracy,
+      deaths: st.deaths,
+      difficulty: this.settings.values.difficulty,
+    });
+  }
+
   start(): void {
     this.lastTime = performance.now();
     this.renderer.webgl.setAnimationLoop(this.frame);
   }
 
-  async play(): Promise<void> {
-    await this.input.lock();
-    this.state = 'playing';
-  }
-
-  /** Test hook: start playing without pointer lock (used by automated browser tests via ?autoplay). */
+  /** Test hook: start the mission without pointer lock (used by automated browser tests via ?autoplay). */
   playUnlocked(): void {
-    this.state = 'playing';
+    this.unlocked = true;
+    void this.startMission();
   }
 
   /** Test hook: teleports the player and sets the view direction. */
@@ -354,6 +557,9 @@ export class Game {
       alive: this.health.alive,
       enemies: this.enemies.stats,
       nav: { built: this.nav.builtTiles, total: this.nav.totalTiles, ms: Math.round(this.nav.buildMs), errors: this.nav.errors },
+      state: this.state,
+      mission: { stage: this.mission.stage, detail: this.mission.detail, ...this.mission.stats },
+      heli: { phase: this.helicopter.phase, y: Math.round(this.helicopter.position.y), alt: Math.round(this.helicopter.altitude) },
     };
   }
 
@@ -389,24 +595,29 @@ export class Game {
   private simulate(dt: number): void {
     this.time += dt;
     const playing = this.state === 'playing';
+    const extracting = this.state === 'extracting';
+    const running = playing || extracting;
 
     if (this.input.wasPressed('debug')) {
       this.debug.setVisible(!this.debug.visible);
       this.settings.update({ showFps: this.debug.visible });
     }
+    if (playing && this.input.wasPressed('pause') && !this.unlocked) this.pause();
 
     const alive = this.health.alive;
-    if (playing) {
-      this.player.update(dt, this.input, this.playerCamera.yaw);
-      this.physics.step(dt);
-    }
-    this.playerCamera.update(dt, this.input, this.player, playing && alive);
+    if (playing) this.player.update(dt, this.input, this.playerCamera.yaw);
+    if (running) this.physics.step(dt);
+    this.playerCamera.update(dt, this.input, this.player, (playing && alive) || extracting);
+    const simDt = running ? dt : 0;
+    this.helicopter.update(this.state === 'paused' ? 0 : dt, (p) => this.effects.smoke.spawn(p));
+    if (running) this.mission.update(simDt, this.player.position, this.playerCamera.yaw, alive && playing);
+    this.updateStateTimers(dt);
+    this.placeSpecialCamera();
     if (this.freeCam) {
       this.camera.position.copy(this.freeCam.position);
       this.camera.rotation.set(this.freeCam.pitch, this.freeCam.yaw, 0, 'YXZ');
       this.camera.updateMatrixWorld();
     }
-    const simDt = playing ? dt : 0;
     this.weapons.update(simDt, this.input, playing && alive);
     this.projectiles.update(simDt);
     this.pickups.update(this.camera, playing && alive && this.input.wasPressed('interact'), this.weapons);
@@ -422,7 +633,7 @@ export class Game {
       speed: this.player.horizontalSpeed,
       sprinting: this.player.sprinting,
       sinceShot: this.time - this.lastPlayerShot,
-      alive,
+      alive: alive && !extracting,
     });
     this.enemies.update(simDt, this.camera, fog.density);
     this.world.update(dt, this.camera, this.time);
@@ -431,6 +642,54 @@ export class Game {
     this.effects.update(simDt, this.camera, this.particleLight, this.world.environment.fog.color, this.world.environment.fog.density, this.renderer.height);
     this.hud.update(dt, this.weapons.hud, this.camera.fov, this.renderer.height, this.pickups.prompt);
     this.damageUi.update(dt, this.camera, this.health.health, this.health.max, this.health.alive);
+    const m = this.mission;
+    this.objectives.update(dt, this.camera, m.started ? { index: m.index, count: m.count, title: m.title, detail: m.detail, marker: m.hasMarker ? m.marker : null } : null);
     this.input.endFrame();
+  }
+
+  /** Death screen delay, spawn protection and the extraction flight's timeline. */
+  private updateStateTimers(dt: number): void {
+    if (this.state === 'playing' && !this.health.alive) {
+      this.deathTimer -= dt;
+      if (this.deathTimer <= 0) {
+        this.state = 'dead';
+        this.input.unlock();
+        this.menus.show('death');
+      }
+    }
+    if (this.spawnProtect > 0) {
+      this.spawnProtect -= dt;
+      if (this.spawnProtect <= 0 && this.state === 'playing') this.health.invulnerable = false;
+    }
+    if (this.state === 'extracting') {
+      this.extractTime += dt;
+      if (this.extractTime > EXTRACT_FADE) this.fade.classList.add('on');
+      if (this.extractTime > EXTRACT_END) this.finishExtraction();
+    }
+  }
+
+  /** Menu backdrop orbit around the parked helicopter, or the seat in the helicopter's door. */
+  private placeSpecialCamera(): void {
+    const heli = this.helicopter;
+    if (this.state === 'menu') {
+      const a = this.time * 0.035 + 2.2;
+      const target = this.tmpV.copy(heli.position);
+      target.y += 2.2;
+      const cx = target.x + Math.cos(a) * 21;
+      const cz = target.z + Math.sin(a) * 21;
+      const cy = Math.max(target.y + 1.2, this.world.heightAt(cx, cz) + 1.7);
+      this.camera.position.set(cx, cy, cz);
+      // Turned a little left so the helicopter sits to the right of the briefing.
+      const yaw = Math.atan2(cx - target.x, cz - target.z) + 0.55;
+      const pitch = Math.atan2(target.y - cy, Math.hypot(cx - target.x, cz - target.z));
+      this.camera.rotation.set(pitch, yaw, 0, 'YXZ');
+      this.camera.updateMatrixWorld();
+    } else if (this.state === 'extracting' || (this.state === 'won' && heli.phase !== 'away')) {
+      heli.root.updateMatrixWorld();
+      heli.seatPosition(this.camera.position);
+      const yaw = this.playerCamera.yaw + (heli.yaw - this.extractYaw0);
+      this.camera.rotation.set(this.playerCamera.pitch, yaw, 0, 'YXZ');
+      this.camera.updateMatrixWorld();
+    }
   }
 }

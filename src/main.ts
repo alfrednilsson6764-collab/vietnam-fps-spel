@@ -5,21 +5,12 @@ async function main(): Promise<void> {
   const app = document.getElementById('app');
   if (!app) throw new Error('#app saknas');
   const game = new Game(app);
-  await game.init();
-  game.start();
   const params = new URLSearchParams(window.location.search);
   if (params.has('debug')) (window as unknown as { __game: Game }).__game = game;
-  if (params.has('autoplay')) {
-    game.playUnlocked();
-    return;
-  }
-  const overlay = document.createElement('div');
-  overlay.className = 'click-to-play';
-  overlay.textContent = 'Klicka för att spela';
-  app.appendChild(overlay);
-  overlay.addEventListener('click', () => {
-    void game.play().then(() => overlay.remove());
-  });
+  await game.init();
+  game.start();
+  // Automated tests start the mission straight away without pointer lock.
+  if (params.has('autoplay')) game.playUnlocked();
 }
 
 main().catch((err: unknown) => {

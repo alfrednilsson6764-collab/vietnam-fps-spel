@@ -26,4 +26,11 @@ export interface GameEvents {
   /** The player took damage; `direction` points from the attacker towards the player. */
   playerHit: { amount: number; direction: Vector3; explosive: boolean };
   playerDied: { position: Vector3 };
+  /** A new mission objective is active (`index` counts from 0). */
+  objective: { index: number; title: string };
+  /** The previous objective was completed. */
+  objectiveComplete: { index: number; title: string };
+  /** A radio message (shown as a subtitle; audio plays a radio squelch). */
+  radio: { speaker: string; text: string; duration: number };
+  missionComplete: { time: number };
 }
