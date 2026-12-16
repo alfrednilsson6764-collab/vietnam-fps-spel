@@ -108,3 +108,182 @@ body {
   font-size: 12px;
   color: #8f8a70;
 }
+
+/* ------------------------------------------------------------------ HUD */
+
+.hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 20;
+  color: var(--paper);
+  text-shadow: 0 1px 2px rgb(0 0 0 / 80%);
+}
+
+.crosshair {
+  --gap: 8px;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  transition: opacity 0.08s linear;
+}
+
+.crosshair .ch {
+  position: absolute;
+  background: rgb(235 230 210 / 85%);
+  box-shadow: 0 0 2px rgb(0 0 0 / 80%);
+}
+
+.crosshair .ch-t,
+.crosshair .ch-b {
+  width: 2px;
+  height: 9px;
+  left: -1px;
+}
+
+.crosshair .ch-l,
+.crosshair .ch-r {
+  width: 9px;
+  height: 2px;
+  top: -1px;
+}
+
+.crosshair .ch-t {
+  bottom: var(--gap);
+}
+
+.crosshair .ch-b {
+  top: var(--gap);
+}
+
+.crosshair .ch-l {
+  right: var(--gap);
+}
+
+.crosshair .ch-r {
+  left: var(--gap);
+}
+
+.crosshair .ch-dot {
+  position: absolute;
+  width: 2px;
+  height: 2px;
+  left: -1px;
+  top: -1px;
+  background: rgb(235 230 210 / 70%);
+}
+
+.hitmarker {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  opacity: 0;
+}
+
+.hitmarker .hm {
+  position: absolute;
+  width: 10px;
+  height: 2px;
+  background: rgb(245 240 225 / 95%);
+  box-shadow: 0 0 2px rgb(0 0 0 / 70%);
+}
+
+.hitmarker.kill .hm {
+  background: rgb(220 70 50 / 95%);
+}
+
+.hitmarker .hm-0 {
+  transform: translate(5px, 5px) rotate(45deg);
+}
+
+.hitmarker .hm-1 {
+  transform: translate(-15px, 5px) rotate(-45deg);
+}
+
+.hitmarker .hm-2 {
+  transform: translate(5px, -7px) rotate(-45deg);
+}
+
+.hitmarker .hm-3 {
+  transform: translate(-15px, -7px) rotate(45deg);
+}
+
+.weapon-panel {
+  position: absolute;
+  right: 28px;
+  bottom: 24px;
+  text-align: right;
+  letter-spacing: 0.04em;
+}
+
+.weapon-name {
+  font-size: 14px;
+  opacity: 0.85;
+}
+
+.ammo {
+  font-size: 22px;
+  margin: 2px 0;
+}
+
+.ammo-mag {
+  font-size: 38px;
+  font-weight: bold;
+}
+
+.ammo-mag.low {
+  color: #e0a040;
+}
+
+.ammo-reserve {
+  opacity: 0.8;
+}
+
+.weapon-row {
+  display: flex;
+  gap: 18px;
+  justify-content: flex-end;
+  font-size: 13px;
+  opacity: 0.85;
+}
+
+.hud-hint {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 70px);
+  transform: translateX(-50%);
+  font-size: 15px;
+  letter-spacing: 0.1em;
+  color: #e8c070;
+}
+
+.hud-prompt {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 100px);
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  background: rgb(0 0 0 / 45%);
+  font-size: 15px;
+  letter-spacing: 0.06em;
+  transition: opacity 0.12s linear;
+}
+
+.hud-toast {
+  position: absolute;
+  left: 50%;
+  top: 22%;
+  transform: translateX(-50%);
+  font-size: 16px;
+  letter-spacing: 0.08em;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+.hud-toast.show {
+  opacity: 1;
+}

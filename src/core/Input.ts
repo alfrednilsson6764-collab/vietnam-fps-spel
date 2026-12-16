@@ -126,6 +126,18 @@ export class Input {
     return this.mousePressed[button] ?? false;
   }
 
+  /** Test hook: presses or releases a mouse button without pointer lock. */
+  simulateMouse(button: 0 | 1 | 2, down: boolean): void {
+    if (down && !this.mouseDown[button]) this.mousePressed[button] = true;
+    this.mouseDown[button] = down;
+  }
+
+  /** Test hook: adds mouse movement without pointer lock. */
+  simulateMove(dx: number, dy: number): void {
+    this.mouseDX += dx;
+    this.mouseDY += dy;
+  }
+
   consumeMouseDelta(): { dx: number; dy: number } {
     const d = { dx: this.mouseDX, dy: this.mouseDY };
     this.mouseDX = 0;

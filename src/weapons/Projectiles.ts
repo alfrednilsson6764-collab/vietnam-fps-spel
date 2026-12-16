@@ -1,0 +1,266 @@
+import {
+  Color,
+  CylinderGeometry,
+  Group as ThreeGroup,
+  Mesh,
+  MeshStandardMaterial,
+  Quaternion,
+  SphereGeometry,
+  Vector3,
+} from 'three';
+import type { DamageSystem } from '../combat/Damage';
+import { isDamageable } from '../combat/Damage';
+import type { EventBus } from '../core/EventBus';
+import type { GameEvents } from '../core/GameEvents';
+import { Group, groups, type Physics, type RAPIER } from '../core/Physics';
+import type { Effects } from '../fx/Effects';
+import type { MaterialPatcher } from '../render/MaterialPatcher';
+import type { ProjectileDef } from './weaponConfig';
+
+export interface ProjectileWorld {
+  heightAt(x: number, z: number): number;
+  /** Water surface height at (x, z) or -Infinity. */
+  waterSurfaceAt(x: number, z: number): number;
+}
+
+type ProjectileKind = 'm79' | 'grenade';
+
+interface Projectile {
+  kind: ProjectileKind;
+  def: ProjectileDef;
+  mesh: Mesh;
+  pos: Vector3;
+  vel: Vector3;
+  spinAxis: Vector3;
+  spin: number;
+  travelled: number;
+  fuse: number;
+  age: number;
+  resting: boolean;
+  inWater: boolean;
+  /** Duds (40 mm rounds that hit before arming) never explode. */
+  dud: boolean;
+}
+
+const MAX = 12;
+
+/**
+ * Simulates thrown grenades and 40 mm rounds: ballistic flight with ray-cast collision, bouncing,
+ * water drag, arming distance and fuses. Detonations go through Effects, the DamageSystem and events.
+ */
+export class Projectiles {
+  readonly root = new ThreeGroup();
+  /** Called on detonation with the distance to the listener (for camera shake). */
+  onExplosion: ((position: Vector3, radius: number) => void) | null = null;
+  private readonly items: Projectile[] = [];
+  private readonly pool: { m79: Mesh[]; grenade: Mesh[] } = { m79: [], grenade: [] };
+  private readonly m79Geo = new CylinderGeometry(0.02, 0.02, 0.09, 10);
+  private readonly grenadeGeo = new SphereGeometry(0.034, 12, 9);
+  private readonly m79Mat: MeshStandardMaterial;
+  private readonly grenadeMat: MeshStandardMaterial;
+  private readonly dir = new Vector3();
+  private readonly tmp = new Vector3();
+  private readonly q = new Quaternion();
+  private readonly filter = groups(Group.PROJECTILE, Group.WORLD | Group.ENEMY);
+
+  constructor(
+    private readonly physics: Physics,
+    private readonly world: ProjectileWorld,
+    private readonly effects: Effects,
+    private readonly damage: DamageSystem,
+    private readonly events: EventBus<GameEvents>,
+    patcher: MaterialPatcher,
+    private readonly exclude: RAPIER.Collider,
+  ) {
+    this.root.name = 'projectiles';
+    this.m79Geo.rotateX(Math.PI / 2);
+    this.grenadeGeo.scale(1, 1.25, 1);
+    this.m79Mat = patcher.patch(new MeshStandardMaterial({ color: new Color(0.42, 0.36, 0.18), metalness: 0.7, roughness: 0.45 }), { key: 'proj' });
+    this.grenadeMat = patcher.patch(new MeshStandardMaterial({ color: new Color(0.16, 0.18, 0.09), metalness: 0.2, roughness: 0.7 }), { key: 'proj' });
+  }
+
+  /** Adds (or removes) hidden-away meshes so that the materials compile during loading. */
+  prewarm(on: boolean): void {
+    if (on) {
+      for (const kind of ['m79', 'grenade'] as const) {
+        const mesh = new Mesh(kind === 'm79' ? this.m79Geo : this.grenadeGeo, kind === 'm79' ? this.m79Mat : this.grenadeMat);
+        mesh.position.set(0, -1000, 0);
+        mesh.userData.prewarm = true;
+        this.root.add(mesh);
+        this.pool[kind].push(mesh);
+      }
+    } else {
+      for (const child of [...this.root.children]) {
+        if (!child.userData.prewarm) continue;
+        child.userData.prewarm = false;
+        this.root.remove(child);
+      }
+    }
+  }
+
+  get count(): number {
+    return this.items.length;
+  }
+
+  launch(kind: ProjectileKind, def: ProjectileDef, position: Vector3, velocity: Vector3): void {
+    if (this.items.length >= MAX) this.detonate(0);
+    const mesh = this.pool[kind].pop() ?? new Mesh(kind === 'm79' ? this.m79Geo : this.grenadeGeo, kind === 'm79' ? this.m79Mat : this.grenadeMat);
+    mesh.castShadow = false;
+    mesh.position.copy(position);
+    this.root.add(mesh);
+    this.items.push({
+      kind,
+      def,
+      mesh,
+      pos: position.clone(),
+      vel: velocity.clone(),
+      spinAxis: new Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize(),
+      spin: kind === 'grenade' ? 9 + Math.random() * 6 : 0,
+      travelled: 0,
+      fuse: def.fuse,
+      age: 0,
+      resting: false,
+      inWater: false,
+      dud: false,
+    });
+  }
+
+  update(dt: number): void {
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      const p = this.items[i] as Projectile;
+      p.age += dt;
+      if (p.kind === 'grenade') {
+        p.fuse -= dt;
+        if (p.fuse <= 0) {
+          this.detonate(i);
+          continue;
+        }
+      }
+      if (p.dud && p.age > 20) {
+        this.remove(i);
+        continue;
+      }
+      if (!p.resting) {
+        // Sub-step fast rounds so collisions stay exact.
+        const speed = p.vel.length();
+        const steps = Math.min(8, Math.max(1, Math.ceil((speed * dt) / 2)));
+        const h = dt / steps;
+        let exploded = false;
+        for (let s = 0; s < steps && !exploded && !p.resting; s++) exploded = this.step(p, h);
+        if (exploded) {
+          this.detonate(i);
+          continue;
+        }
+      }
+      // Orientation: rounds point along their velocity, grenades tumble.
+      if (p.kind === 'm79' && !p.resting && p.vel.lengthSq() > 1) {
+        this.dir.copy(p.vel).normalize();
+        p.mesh.quaternion.setFromUnitVectors(this.tmp.set(0, 0, -1), this.dir);
+      } else if (!p.resting && p.spin > 0) {
+        this.q.setFromAxisAngle(p.spinAxis, p.spin * dt);
+        p.mesh.quaternion.premultiply(this.q);
+      }
+      p.mesh.position.copy(p.pos);
+    }
+  }
+
+  /** Advances one projectile; returns true when it should detonate now. */
+  private step(p: Projectile, h: number): boolean {
+    const g = p.def.gravity * (p.inWater ? 0.25 : 1);
+    p.vel.y -= g * h;
+    if (p.inWater) p.vel.multiplyScalar(Math.exp(-4 * h));
+    const len = p.vel.length() * h;
+    if (len < 1e-5) return false;
+    this.dir.copy(p.vel).normalize();
+    const hit = this.physics.raycast(p.pos, this.dir, len + 0.03, this.filter, this.exclude);
+
+    // Water entry along this step.
+    const next = this.tmp.copy(p.pos).addScaledVector(this.dir, hit ? Math.min(len, hit.distance) : len);
+    const surface = this.world.waterSurfaceAt(next.x, next.z);
+    if (!p.inWater && next.y < surface) {
+      p.inWater = true;
+      const splashAt = new Vector3(next.x, surface, next.z);
+      if (p.kind === 'm79' && !p.dud && p.travelled >= p.def.armDistance) {
+        p.pos.copy(splashAt);
+        return true;
+      }
+      this.effects.waterSplash(splashAt, p.kind === 'm79' ? 0.9 : 0.6);
+      this.events.emit('bounce', { position: splashAt, speed: p.vel.length(), kind: 'grenade' });
+      if (p.kind === 'm79') p.dud = true;
+      p.vel.multiplyScalar(0.3);
+      p.spin *= 0.3;
+    }
+
+    if (hit) {
+      p.travelled += hit.distance;
+      p.pos.copy(p.pos).addScaledVector(this.dir, Math.max(0, hit.distance - 0.03));
+      const n = hit.normal;
+      if (p.kind === 'm79') {
+        if (!p.dud && p.travelled >= p.def.armDistance) return true;
+        // Unarmed: a heavy blunt hit, then it tumbles as a dud.
+        const owner = hit.info?.owner;
+        if (isDamageable(owner) && owner.alive) {
+          owner.applyDamage({ amount: 60, point: hit.point, direction: this.dir.clone(), source: 'player', weapon: 'm79', explosive: false, zoneScale: 1 });
+        }
+        p.dud = true;
+        p.spin = 12;
+      }
+      const vn = p.vel.dot(n);
+      const impactSpeed = Math.abs(vn);
+      if (vn < 0) {
+        // Reflect the normal component with restitution, damp the tangential part.
+        p.vel.addScaledVector(n, -vn);
+        p.vel.multiplyScalar(0.62);
+        p.vel.addScaledVector(n, -vn * p.def.restitution);
+      }
+      p.spin *= 0.6;
+      if (impactSpeed > 1.2) {
+        this.events.emit('bounce', { position: p.pos.clone(), speed: impactSpeed, kind: 'grenade' });
+        if (impactSpeed > 3) this.effects.impact(hit.info?.surface ?? 'mud', hit.point, n, this.dir, 0.35);
+      }
+      if (n.y > 0.6 && p.vel.length() < 0.8) {
+        p.resting = true;
+        p.vel.set(0, 0, 0);
+      }
+      return false;
+    }
+    p.travelled += len;
+    p.pos.copy(next);
+    // Safety net against tunnelling through the heightfield.
+    const ground = this.world.heightAt(p.pos.x, p.pos.z);
+    if (p.pos.y < ground + 0.02) {
+      p.pos.y = ground + 0.03;
+      if (p.kind === 'm79' && !p.dud && p.travelled >= p.def.armDistance) return true;
+      if (p.vel.y < 0) p.vel.y = -p.vel.y * p.def.restitution;
+      p.vel.x *= 0.6;
+      p.vel.z *= 0.6;
+      if (p.vel.length() < 0.8) {
+        p.resting = true;
+        p.vel.set(0, 0, 0);
+      }
+    }
+    return false;
+  }
+
+  private detonate(i: number): void {
+    const p = this.items[i] as Projectile;
+    const pos = p.pos.clone();
+    const surface = this.world.waterSurfaceAt(pos.x, pos.z);
+    const onWater = surface > pos.y - 0.4;
+    if (onWater) pos.y = Math.max(pos.y, surface);
+    const radius = p.def.blastRadius * (p.inWater && surface - p.pos.y > 0.5 ? 0.6 : 1);
+    this.effects.explosion(pos, radius, onWater);
+    this.damage.explosion(pos, radius, p.def.blastDamage, 'player');
+    this.events.emit('explosion', { position: pos.clone(), radius, byPlayer: true });
+    this.onExplosion?.(pos, radius);
+    this.remove(i);
+  }
+
+  private remove(i: number): void {
+    const p = this.items[i] as Projectile;
+    this.root.remove(p.mesh);
+    this.pool[p.kind].push(p.mesh);
+    const last = this.items.pop() as Projectile;
+    if (i < this.items.length) this.items[i] = last;
+  }
+}

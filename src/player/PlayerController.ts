@@ -53,6 +53,8 @@ export class PlayerController {
   sprinting = false;
   /** Set by the weapon system: aiming down sights slows movement. */
   aiming = false;
+  /** Set by the weapon system: heavy weapons slow the player down. */
+  speedMultiplier = 1;
   /** Smoothed eye height above the feet (follows the stance). */
   eyeHeight = STANCES.stand.eye;
   /** Horizontal speed in m/s (for bob/sway/noise). */
@@ -143,6 +145,7 @@ export class PlayerController {
       input.isDown('sprint') && mz > 0 && this.stance === 'stand' && !this.aiming && this.submerged < 0.5;
     let speed = this.sprinting ? SPRINT_SPEED : STANCES[this.stance].speed;
     if (this.aiming) speed *= 0.55;
+    speed *= this.speedMultiplier;
     if (mz < 0) speed *= 0.8;
     speed *= 1 - this.submerged * 0.6;
 
