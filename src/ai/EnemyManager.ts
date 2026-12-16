@@ -3,7 +3,8 @@ import type { CrowdAgent } from 'recast-navigation';
 import type { DamageInfo, DamageSystem } from '../combat/Damage';
 import type { EventBus } from '../core/EventBus';
 import type { GameEvents } from '../core/GameEvents';
-import type { Physics, RAPIER } from '../core/Physics';
+import { clamp } from '../core/math';
+import type { Physics, RAPIER, SurfaceType } from '../core/Physics';
 import type { Effects } from '../fx/Effects';
 import type { MaterialPatcher } from '../render/MaterialPatcher';
 import type { PBRTextureSet } from '../world/textures/TextureLibrary';
@@ -21,7 +22,11 @@ import { Squad } from './Squad';
 export interface EnemyWorld extends PerceptionWorld {
   heightAt(x: number, z: number): number;
   waterSurfaceAt(x: number, z: number): number;
+  surfaceAt(x: number, z: number): SurfaceType;
 }
+
+/** Enemy footsteps further away than this are not emitted (they would be inaudible). */
+const STEP_AUDIBLE = 40;
 
 export interface EnemyManagerDeps {
   physics: Physics;
@@ -344,6 +349,10 @@ export class EnemyManager implements EnemyMover {
         if (e.agent && this.aiEnabled) this.syncAgent(e);
         else if (this.aiEnabled) e.velocity.set(0, 0, 0);
         e.animate(dt, this.turnRate);
+        if (e.stepped && e.position.distanceToSquared(this.camera) < STEP_AUDIBLE * STEP_AUDIBLE) {
+          const intensity = clamp(e.input.speed / 4, 0.25, 1) * (1 - e.input.crouch * 0.5);
+          this.d.events.emit('footstep', { position: e.position.clone(), surface: this.d.world.surfaceAt(e.position.x, e.position.z), intensity, byPlayer: false });
+        }
       }
     }
     this.render(camera, fogDensity);

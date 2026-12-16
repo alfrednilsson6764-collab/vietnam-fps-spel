@@ -111,6 +111,8 @@ export class Enemy implements Damageable {
   shotTimer = 0;
   burstTimer = 0;
   reloadTimer = 0;
+  /** Set by `animate` on the frame a foot touches down (for footstep sounds). */
+  stepped = false;
   flashTimer = 0;
   shots = 0;
 
@@ -227,10 +229,14 @@ export class Enemy implements Damageable {
       const speed = Math.hypot(this.velocity.x, this.velocity.z);
       inp.speed += (speed - inp.speed) * Math.min(1, dt * 8);
       const step = 0.5 + 0.13 * Math.min(inp.speed, 4.5);
+      const before = inp.gait;
       inp.gait = (inp.gait + (inp.speed * dt) / (2 * step)) % 1;
+      // A foot lands at each half cycle.
+      this.stepped = inp.speed > 0.6 && Math.floor(inp.gait * 2) !== Math.floor(before * 2);
       const runTarget = clamp((inp.speed - 2.4) / 1.4, 0, 1);
       inp.run += (runTarget - inp.run) * Math.min(1, dt * 5);
     } else {
+      this.stepped = false;
       this.deadTime += dt;
       inp.death = Math.min(1, this.deadTime / 1.1);
       inp.speed = 0;

@@ -69,11 +69,12 @@ export class EnemyGunner {
       const [a, b] = w.burstPause;
       e.burstTimer = (a + Math.random() * (b - a)) * this.difficulty.burstPause;
     }
+    this.shoot(e, aimPoint, errorScale, target, camera);
     if (e.mag <= 0) {
       e.reloadTimer = w.reloadTime;
       e.burstLeft = 0;
+      this.events.emit('enemyReload', { position: e.position.clone(), duration: w.reloadTime });
     }
-    this.shoot(e, aimPoint, errorScale, target, camera);
   }
 
   private shoot(e: Enemy, aimPoint: Vector3, errorScale: number, target: PlayerTarget, camera: Vector3): void {

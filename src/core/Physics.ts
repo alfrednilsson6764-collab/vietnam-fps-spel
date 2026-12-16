@@ -55,12 +55,24 @@ export class Physics {
     this.accumulator += Math.min(dt, 0.1);
     let steps = 0;
     while (this.accumulator >= this.fixedStep && steps < 4) {
-      this.world.step();
+      this.stepPipeline();
       this.accumulator -= this.fixedStep;
       steps++;
     }
     if (steps === 4) this.accumulator = 0;
     return steps;
+  }
+
+  /**
+   * One physics step without `World.step`'s JS-side bookkeeping. `World.step` re-scans every
+   * collider handle to map colliders created outside the JS API (deserialisation, soft bodies),
+   * which costs ~3 ms per step with the ~24k static vegetation colliders. Colliders here are only
+   * created and removed through `World.createCollider` / `World.removeCollider`, which keep the
+   * JS map current, so the pipeline can be stepped directly (moved hit boxes still reach the BVH).
+   */
+  private stepPipeline(): void {
+    const w = this.world;
+    w.physicsPipeline.step(w.gravity, w.integrationParameters, w.islands, w.broadPhase, w.narrowPhase, w.bodies, w.colliders, w.softBodies, w.impulseJoints, w.multibodyJoints, w.ccdSolver);
   }
 
   addCollider(desc: RAPIER.ColliderDesc, info: ColliderInfo, body?: RAPIER.RigidBody): RAPIER.Collider {

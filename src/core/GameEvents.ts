@@ -22,6 +22,8 @@ export interface GameEvents {
   pickup: { position: Vector3; label: string };
   hitConfirm: { kill: boolean; headshot: boolean };
   footstep: { position: Vector3; surface: SurfaceType; intensity: number; byPlayer: boolean };
+  /** An enemy started changing magazines (audible to a nearby player). */
+  enemyReload: { position: Vector3; duration: number };
   enemyKilled: { position: Vector3; headshot: boolean; byPlayer: boolean };
   /** The player took damage; `direction` points from the attacker towards the player. */
   playerHit: { amount: number; direction: Vector3; explosive: boolean };

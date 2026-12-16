@@ -1,5 +1,7 @@
 import { Color, type Material, PerspectiveCamera, Scene, Vector3 } from 'three';
 import { CoverIndex } from '../ai/CoverIndex';
+import { AudioSystem } from '../audio/AudioSystem';
+import { GameAudio } from '../audio/GameAudio';
 import { EnemyManager } from '../ai/EnemyManager';
 import { createSquadSpawns } from '../ai/EnemySpawns';
 import { DIFFICULTY } from '../ai/EnemyTypes';
@@ -81,6 +83,7 @@ export class Game {
   private objectives!: ObjectiveHud;
   private menus!: Menus;
   private fade!: HTMLElement;
+  private sound!: GameAudio;
   /** Counts down from DEATH_DELAY after dying. */
   private deathTimer = 0;
   /** Seconds of invulnerability left after a checkpoint respawn. */
@@ -151,6 +154,8 @@ export class Game {
     loading.set(0.92, 'Fiender och navigering');
     await this.createEnemies();
     this.createMission();
+    loading.set(0.93, 'Syntetiserar ljud');
+    await this.createAudio((f) => loading.set(0.93 + f * 0.01, 'Syntetiserar ljud'));
 
     // Warm up: place camera, fill vegetation buffers and compile shaders before the first frame.
     this.playerCamera.update(0, this.input, this.player, false);
@@ -268,6 +273,7 @@ export class Game {
         waterSurfaceAt: (x, z) => world.water.surfaceAt(x, z),
         sightOcclusion: (a, b) => world.vegetation.sightOcclusion(a, b),
         grassAt: (x, z) => world.vegetation.grassAt(x, z),
+        surfaceAt: (x, z) => world.surfaceAt(x, z),
       },
       difficulty,
       playerCollider: this.player.collider,
@@ -295,6 +301,23 @@ export class Game {
       this.viewScene.visible = false;
       this.hud.root.classList.add('dead');
     });
+  }
+
+  /** Procedural sound bank, the audio engine and the game's sound design. */
+  private async createAudio(onProgress: (f: number) => void): Promise<void> {
+    const audio = await AudioSystem.create(onProgress);
+    const world = this.world;
+    this.sound = new GameAudio({
+      audio,
+      events: this.events,
+      helicopter: this.helicopter,
+      river: world.terrain.river.centre,
+      heightAt: (x, z) => world.heightAt(x, z),
+    });
+    const v = this.settings.values;
+    this.sound.setVolumes(v.masterVolume, v.effectsVolume, v.ambienceVolume);
+    this.effects.casings.onBounce = (position, speed, kind) =>
+      this.events.emit('bounce', { position: position.clone(), speed, kind: kind === 'shell' ? 'shell' : 'casing' });
   }
 
   /** Helicopter, mission flow, objective HUD, menus and live settings. */
@@ -353,8 +376,13 @@ export class Game {
         case 'showFps':
           this.debug.setVisible(v.showFps);
           break;
+        case 'masterVolume':
+        case 'effectsVolume':
+        case 'ambienceVolume':
+          this.sound?.setVolumes(v.masterVolume, v.effectsVolume, v.ambienceVolume);
+          break;
         default:
-          // Graphics quality applies after a reload; volumes are read by the audio system.
+          // Graphics quality applies after a reload.
           break;
       }
     }
@@ -378,6 +406,7 @@ export class Game {
   /** Starts the mission from the main menu (pointer lock needs the click that called this). */
   private async startMission(): Promise<void> {
     if (this.state !== 'menu') return;
+    this.sound.resume();
     this.menus.show('none');
     this.setHudVisible(true);
     this.state = 'playing';
@@ -394,6 +423,7 @@ export class Game {
 
   private async resume(): Promise<void> {
     if (this.state !== 'paused') return;
+    this.sound.resume();
     this.menus.show('none');
     this.state = 'playing';
     if (this.unlocked) return;
@@ -408,6 +438,7 @@ export class Game {
   /** Back to the last checkpoint with full health and restocked weapons. */
   private respawn(): void {
     if (this.state !== 'dead') return;
+    this.sound.resume();
     const cp = this.mission.checkpoint;
     this.player.teleport(this.tmpV.copy(cp.position).setY(this.world.heightAt(cp.position.x, cp.position.z) + 0.1));
     this.player.enabled = true;
@@ -644,6 +675,14 @@ export class Game {
     this.damageUi.update(dt, this.camera, this.health.health, this.health.max, this.health.alive);
     const m = this.mission;
     this.objectives.update(dt, this.camera, m.started ? { index: m.index, count: m.count, title: m.title, detail: m.detail, marker: m.hasMarker ? m.marker : null } : null);
+    this.sound.update(dt, {
+      camera: this.camera,
+      state: this.state,
+      health: this.health.health / this.health.max,
+      alive: this.health.alive,
+      rain: this.world.weather.intensity,
+      dusk: this.settings.values.timeOfDay === 'dusk',
+    });
     this.input.endFrame();
   }
 
