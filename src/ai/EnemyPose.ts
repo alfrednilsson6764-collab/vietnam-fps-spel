@@ -19,8 +19,8 @@ export const BODY = {
 } as const;
 
 /** Distance from the grip (weapon origin) to the muzzle along the barrel. */
-export const MUZZLE_Z: Record<EnemyWeaponId, number> = { ak47: 0.62, sks: 0.68, rpd: 0.78 };
-const LEFT_HAND_Z: Record<EnemyWeaponId, number> = { ak47: 0.22, sks: 0.24, rpd: 0.22 };
+export const MUZZLE_Z: Record<EnemyWeaponId, number> = { ak47: 0.62, sks: 0.68, rpd: 0.78, b40: 0.52, m16: 0.68, m60: 0.84, m79: 0.47 };
+const LEFT_HAND_Z: Record<EnemyWeaponId, number> = { ak47: 0.22, sks: 0.24, rpd: 0.22, b40: 0.2, m16: 0.27, m60: 0.25, m79: 0.22 };
 
 /** Animation inputs, updated by the enemy every frame. */
 export interface PoseInput {

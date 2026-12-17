@@ -87,7 +87,7 @@ export class PlayerController {
     const s = STANCES.stand;
     const desc = RAPIER.ColliderDesc.capsule((s.height - 2 * s.radius) / 2, s.radius)
       .setTranslation(spawn.x, spawn.y + s.height / 2, spawn.z)
-      .setCollisionGroups(groups(Group.PLAYER, Group.WORLD | Group.ENEMY | Group.PROJECTILE));
+      .setCollisionGroups(groups(Group.PLAYER, Group.WORLD | Group.ENEMY | Group.US | Group.PROJECTILE));
     this.collider = physics.addCollider(desc, { surface: 'flesh', owner: 'player' });
     this.position.copy(spawn);
 
@@ -188,7 +188,7 @@ export class PlayerController {
       this.collider,
       this.desired,
       RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
-      groups(Group.PLAYER, Group.WORLD | Group.ENEMY),
+      groups(Group.PLAYER, Group.WORLD | Group.ENEMY | Group.US),
     );
     const m = this.controller.computedMovement(this.moved);
     const wasGrounded = this.grounded;

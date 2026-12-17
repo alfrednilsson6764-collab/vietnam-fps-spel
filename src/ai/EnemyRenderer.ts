@@ -31,9 +31,11 @@ export interface Appearance {
   trousers: Color;
   skin: Color;
   gear: Color;
-  hat: 'pith' | 'soft' | 'none';
+  hat: 'pith' | 'soft' | 'helmet' | 'none';
   hatColor: Color;
   weapon: EnemyWeaponId;
+  /** Hair colour (default: black). */
+  hair?: Color;
 }
 
 type PartKey = Exclude<keyof EnemyGeometries, 'weapons'>;
@@ -159,7 +161,8 @@ export class EnemyRenderer {
     add('hair', plain, 1);
     add('hatPith', hat, 1);
     add('hatSoft', hat, 1);
-    for (const id of ['ak47', 'sks', 'rpd'] as EnemyWeaponId[]) {
+    add('hatHelmet', hat, 1);
+    for (const id of Object.keys(geo.weapons) as EnemyWeaponId[]) {
       this.weapons.set(id, { mesh: this.instanced(geo.weapons[id], gun, capacity, id), count: 0 });
     }
 
@@ -242,9 +245,10 @@ export class EnemyRenderer {
     }
     this.m.compose(pose.head, pose.headQuat, this.one);
     this.put('head', look.skin);
-    if (look.hat !== 'pith') this.put('hair', HAIR_COLOR);
+    if (look.hat !== 'pith' && look.hat !== 'helmet') this.put('hair', look.hair ?? HAIR_COLOR);
     if (look.hat === 'pith') this.put('hatPith', look.hatColor);
     else if (look.hat === 'soft') this.put('hatSoft', look.hatColor);
+    else if (look.hat === 'helmet') this.put('hatHelmet', look.hatColor);
     const w = this.weapons.get(look.weapon) as Part;
     w.mesh.setMatrixAt(w.count++, pose.weapon);
   }

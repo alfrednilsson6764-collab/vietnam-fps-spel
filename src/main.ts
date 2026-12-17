@@ -10,7 +10,11 @@ async function main(): Promise<void> {
   await game.init();
   game.start();
   // Automated tests start the mission straight away without pointer lock.
-  if (params.has('autoplay')) game.playUnlocked();
+  if (params.has('autoplay')) {
+    const war = params.get('war');
+    if (war === 'us' || war === 'nva') game.playWarUnlocked(war);
+    else game.playUnlocked();
+  }
 }
 
 main().catch((err: unknown) => {

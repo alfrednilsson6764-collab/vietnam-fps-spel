@@ -23,7 +23,9 @@ export type Action =
   | 'weapon5'
   | 'pause'
   | 'debug'
-  | 'fireMode';
+  | 'fireMode'
+  | 'support'
+  | 'scoreboard';
 
 const DEFAULT_BINDINGS: Record<Action, string[]> = {
   forward: ['KeyW', 'ArrowUp'],
@@ -48,6 +50,9 @@ const DEFAULT_BINDINGS: Record<Action, string[]> = {
   pause: ['Escape', 'KeyP'],
   debug: ['F3', 'Backquote'],
   fireMode: ['KeyB'],
+  // War mode: call artillery, hold for the scoreboard.
+  support: ['KeyV'],
+  scoreboard: ['Tab'],
 };
 
 export class Input {

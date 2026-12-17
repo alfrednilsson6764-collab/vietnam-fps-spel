@@ -1,4 +1,6 @@
+import type { Team } from '../combat/Teams';
 import type { Difficulty, GameSettings, GraphicsQuality, Settings, TimeOfDay } from '../core/Settings';
+import { FACTIONS } from '../game/war/WarConfig';
 
 export interface MenuActions {
   /** Main menu: start the mission. */
@@ -11,6 +13,10 @@ export interface MenuActions {
   restart(): void;
   /** Leave to the main menu. */
   mainMenu(): void;
+  /** Main menu: start war mode on the given side. */
+  war(team: Team): void;
+  /** War mode: rejoin the fight at a spawn point. */
+  warRespawn(id: string): void;
 }
 
 export interface WinStats {
@@ -22,7 +28,7 @@ export interface WinStats {
   difficulty: Difficulty;
 }
 
-type Screen = 'main' | 'pause' | 'settings' | 'controls' | 'death' | 'win' | 'none';
+type Screen = 'main' | 'pause' | 'settings' | 'controls' | 'death' | 'win' | 'war' | 'warRespawn' | 'warEnd' | 'none';
 
 const el = <K extends keyof HTMLElementTagNameMap = 'div'>(cls: string, parent: HTMLElement, tag?: K, text?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag ?? 'div') as HTMLElementTagNameMap[K];
@@ -56,6 +62,8 @@ const CONTROLS: [string, string][] = [
   ['1 – 5 / mushjul', 'Byt vapen'],
   ['G', 'Kasta handgranat'],
   ['F', 'Hämta ammunition'],
+  ['V', 'Krigsläge: kalla in artilleri (USA)'],
+  ['Tab', 'Krigsläge: poängtavla'],
   ['Esc / P', 'Paus'],
   ['F3', 'Bildfrekvens och felsökning'],
 ];
@@ -72,6 +80,14 @@ export class Menus {
   private readonly screens = new Map<Screen, HTMLElement>();
   private readonly winStats: HTMLElement;
   private readonly startQuality: GraphicsQuality;
+  private readonly respawnKiller: HTMLElement;
+  private readonly respawnTimer: HTMLElement;
+  private readonly respawnOptions: HTMLElement;
+  private respawnButtons: HTMLButtonElement[] = [];
+  private readonly warEndHead: HTMLElement;
+  private readonly warEndKicker: HTMLElement;
+  private readonly warEndSub: HTMLElement;
+  private readonly warEndStats: HTMLElement;
 
   constructor(
     container: HTMLElement,
@@ -86,6 +102,16 @@ export class Menus {
     this.buildControls();
     this.buildDeath();
     this.winStats = this.buildWin();
+    this.buildWar();
+    const r = this.buildWarRespawn();
+    this.respawnKiller = r.killer;
+    this.respawnTimer = r.timer;
+    this.respawnOptions = r.options;
+    const e = this.buildWarEnd();
+    this.warEndHead = e.head;
+    this.warEndKicker = e.kicker;
+    this.warEndSub = e.sub;
+    this.warEndStats = e.stats;
     this.show('none');
   }
 
@@ -148,6 +174,7 @@ export class Menus {
     for (const p of BRIEFING) el('brief-p', brief, 'p', p);
     const buttons = el('menu-buttons', col);
     this.button(buttons, 'Starta uppdraget', () => this.actions.start(), true);
+    this.button(buttons, 'Krigsläge: USA mot Nordvietnam', () => this.show('war'), true);
     this.button(buttons, 'Inställningar', () => this.open('settings', 'main'));
     this.button(buttons, 'Kontroller', () => this.open('controls', 'main'));
     el('menu-foot', col, 'div', 'Alla personer, enheter och händelser i spelet är påhittade.');
@@ -265,6 +292,91 @@ export class Menus {
     this.button(buttons, 'Fortsätt från kontrollpunkt', () => this.actions.checkpoint(), true);
     this.button(buttons, 'Starta om uppdraget', () => this.actions.restart());
     this.button(buttons, 'Avsluta till huvudmenyn', () => this.actions.mainMenu());
+  }
+
+  private buildWar(): void {
+    const s = this.screenEl('war', 'menu-war');
+    const card = el('menu-card wide', s);
+    el('menu-kicker', card, 'div', 'Krigsläge');
+    el('menu-heading', card, 'h2', 'Slaget om dalen');
+    el(
+      'brief-p',
+      card,
+      'p',
+      'Du och dina kamrater mot motståndarsidans soldater. Ta och håll Flodbunkern (A), Risfälten (B) och Dammbunkern (C). Sidan som håller flest punkter tär på motståndarens förstärkningar; den som får slut förlorar.',
+    );
+    const sides = el('war-sides', card);
+    const side = (team: Team, title: string): void => {
+      const b = el('war-side', sides, 'button');
+      b.type = 'button';
+      el('war-side-name', b, 'div', title);
+      const list = el('', b, 'ul');
+      for (const t of FACTIONS[team].traits) el('', list, 'li', t);
+      b.addEventListener('click', (e) => {
+        e.preventDefault();
+        this.actions.war(team);
+      });
+    };
+    side('us', 'Spela som USA');
+    side('nva', 'Spela som Nordvietnam');
+    const buttons = el('menu-buttons row', card);
+    this.button(buttons, 'Tillbaka', () => this.show('main'));
+  }
+
+  private buildWarRespawn(): { killer: HTMLElement; timer: HTMLElement; options: HTMLElement } {
+    const s = this.screenEl('warRespawn', 'war-respawn');
+    const card = el('war-respawn-card', s);
+    const killer = el('war-respawn-killer', card);
+    const timer = el('war-respawn-timer', card);
+    const options = el('war-respawn-options', card);
+    return { killer, timer, options };
+  }
+
+  /** War mode: the respawn screen with a button per spawn point. */
+  showWarRespawn(killer: string, options: { id: string; name: string }[]): void {
+    this.respawnKiller.textContent = killer;
+    this.respawnOptions.replaceChildren();
+    this.respawnButtons = options.map((o, i) => {
+      const b = this.button(this.respawnOptions, `Återinträd: ${o.name}`, () => {
+        if (!b.disabled) this.actions.warRespawn(o.id);
+      }, i === options.length - 1);
+      return b;
+    });
+    this.show('warRespawn');
+  }
+
+  /** Countdown on the respawn screen (buttons unlock at zero). */
+  updateWarRespawn(seconds: number): void {
+    const text = seconds > 0 ? `Förstärkning om ${Math.ceil(seconds)} s` : 'Välj var du vill återinträda';
+    if (this.respawnTimer.textContent !== text) this.respawnTimer.textContent = text;
+    for (const b of this.respawnButtons) b.disabled = seconds > 0;
+  }
+
+  private buildWarEnd(): { head: HTMLElement; kicker: HTMLElement; sub: HTMLElement; stats: HTMLElement } {
+    const s = this.screenEl('warEnd', 'menu-win');
+    const card = el('menu-card', s);
+    const kicker = el('menu-kicker', card, 'div');
+    const head = el('menu-heading big', card, 'h2');
+    const sub = el('menu-sub', card, 'div');
+    const stats = el('win-stats', card);
+    const buttons = el('menu-buttons', card);
+    this.button(buttons, 'Spela igen', () => this.actions.restart(), true);
+    this.button(buttons, 'Huvudmeny', () => this.actions.mainMenu());
+    return { head, kicker, sub, stats };
+  }
+
+  /** War mode result. */
+  showWarEnd(won: boolean, sub: string, rows: [string, string][]): void {
+    this.warEndKicker.textContent = won ? 'Seger' : 'Nederlag';
+    this.warEndHead.textContent = won ? 'Dalen är er' : 'Ni har förlorat dalen';
+    this.warEndSub.textContent = sub;
+    this.warEndStats.replaceChildren();
+    for (const [k, v] of rows) {
+      const row = el('stat-row', this.warEndStats);
+      el('stat-key', row, 'span', k);
+      el('stat-val', row, 'span', v);
+    }
+    this.show('warEnd');
   }
 
   private buildWin(): HTMLElement {

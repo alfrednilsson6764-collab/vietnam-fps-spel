@@ -1,10 +1,11 @@
 import { Vector3 } from 'three';
+import type { Team } from '../combat/Teams';
 import { Group, groups, type Physics } from '../core/Physics';
 import { clamp } from '../core/math';
 import type { Stance } from '../player/PlayerController';
 
-/** What the AI knows about the player each frame. */
-export interface PlayerTarget {
+/** What the AI knows about a possible target (the player or, in war mode, another soldier) each frame. */
+export interface Combatant {
   readonly position: Vector3;
   readonly eye: Vector3;
   readonly center: Vector3;
@@ -14,6 +15,9 @@ export interface PlayerTarget {
   /** Seconds since the player last fired. */
   sinceShot: number;
   alive: boolean;
+  team: Team;
+  /** Display name (kill feed). */
+  name: string;
 }
 
 export interface PerceptionWorld {
@@ -40,10 +44,10 @@ export class Perception {
   ) {}
 
   /**
-   * How well an observer at `eye`, looking along `lookYaw`, sees the player (0..1). Zero when out of
+   * How well an observer at `eye`, looking along `lookYaw`, sees the target (0..1). Zero when out of
    * view or behind solid cover.
    */
-  visibility(eye: Vector3, lookYaw: number, target: PlayerTarget): number {
+  visibility(eye: Vector3, lookYaw: number, target: Combatant): number {
     if (!target.alive) return 0;
     const d = this.dir.subVectors(target.eye, eye);
     const dist = d.length();

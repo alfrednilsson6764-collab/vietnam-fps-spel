@@ -12,7 +12,7 @@ import type { AudioSystem } from './AudioSystem';
  * the helicopter's rotor, the low-health heartbeat and blast deafness.
  */
 
-export type AudioState = 'loading' | 'menu' | 'playing' | 'paused' | 'dead' | 'extracting' | 'won';
+export type AudioState = 'loading' | 'menu' | 'playing' | 'paused' | 'dead' | 'extracting' | 'won' | 'over';
 
 export interface GameAudioDeps {
   audio: AudioSystem;
@@ -202,6 +202,9 @@ export class GameAudio {
     });
     ev.on('impact', (i) => {
       a.play(IMPACT_SOUND[i.surface], { position: i.position, volume: i.byPlayer ? 0.5 : 0.75, rate: rand(0.9, 1.1), ref: 2.5, air: true, maxDistance: 70, priority: i.byPlayer ? 0 : 1 });
+    });
+    ev.on('incoming', (x) => {
+      a.play('incoming', { position: x.position, volume: 1.2, rate: rand(0.95, 1.05), ref: 30, air: true, maxDistance: 400, priority: 2 });
     });
     ev.on('nearMiss', (n) => {
       a.play('whiz', { position: n.position, volume: 0.35 + 0.55 * (1 - n.distance / 2.5), rate: rand(0.9, 1.15), ref: 1, priority: 2 });

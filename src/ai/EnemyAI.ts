@@ -1,10 +1,11 @@
 import { Vector3 } from 'three';
+import type { DamageInfo } from '../combat/Damage';
 import { clamp } from '../core/math';
 import type { CoverIndex, CoverSpot } from './CoverIndex';
 import type { Enemy } from './Enemy';
 import type { DifficultyDef } from './EnemyTypes';
 import type { Navigation } from './navigation/Navigation';
-import type { Perception, PlayerTarget } from './Perception';
+import type { Combatant, Perception } from './Perception';
 import type { Squad } from './Squad';
 
 /** Movement requests go through the manager, which owns the crowd agents. */
@@ -17,7 +18,13 @@ export interface EnemyMover {
 
 export interface AIContext {
   time: number;
-  target: PlayerTarget;
+  /** The player. */
+  target: Combatant;
+  /**
+   * Fills `out` with the opponents worth checking this perception tick (nearest first) and returns
+   * how many there are. In the campaign that is just the player.
+   */
+  candidates(e: Enemy, out: Combatant[]): number;
   nav: Navigation;
   cover: CoverIndex;
   perception: Perception;
@@ -34,6 +41,7 @@ const tmp = new Vector3();
 const tmp2 = new Vector3();
 const threatEye = new Vector3();
 const spots: CoverSpot[] = [];
+const cands: Combatant[] = [];
 
 const rand = (a: number, b: number): number => a + Math.random() * (b - a);
 const yawTo = (from: Vector3, to: Vector3): number => Math.atan2(to.x - from.x, to.z - from.z);
@@ -89,22 +97,39 @@ export class EnemyAI {
     if (e.perceptionTimer > 0) return;
     const interval = 0.2 + Math.random() * 0.08;
     e.perceptionTimer = interval;
-    const vis = c.perception.visibility(e.eye, e.input.aimYaw, c.target);
+    if (e.foe && !e.foe.alive) e.foe = null;
+    // Look at the nearest opponents and pick the best target: well seen, close, or the current foe.
+    const n = c.candidates(e, cands);
+    let vis = 0;
+    let best: Combatant | null = null;
+    let bestScore = 0;
+    for (let i = 0; i < n; i++) {
+      const t = cands[i] as Combatant;
+      const v = c.perception.visibility(e.eye, e.input.aimYaw, t);
+      if (v <= 0.04) continue;
+      const score = v * (t === e.foe ? 1.6 : 1) * (1 + 25 / (10 + e.position.distanceTo(t.position)));
+      if (score > bestScore) {
+        bestScore = score;
+        best = t;
+        vis = v;
+      }
+    }
     e.visibility = vis;
-    e.seesPlayer = vis > 0.04;
-    if (e.seesPlayer) {
+    e.seesPlayer = best !== null;
+    if (best) {
+      e.foe = best;
       const combat = COMBAT.has(e.state);
-      // Already alerted soldiers recognise the player much faster.
+      // Already alerted soldiers recognise a target much faster.
       const rate = 1.7 * c.difficulty.perception * (combat ? 4 : e.state === 'search' || e.state === 'suspicious' ? 1.8 : 1);
       e.awareness = Math.min(1.5, e.awareness + vis * rate * interval);
       if (e.awareness >= 1) {
         e.lastSeen = 0;
-        e.threat.copy(c.target.position);
+        e.threat.copy(best.position);
         e.threatKnown = true;
-        e.squad.reportSighting(c.time, c.target.position);
+        e.squad.reportSighting(c.time, best.position);
         if (!COMBAT.has(e.state)) this.enterCombat(e);
       } else if (e.awareness > 0.3 && (CALM.has(e.state) || e.state === 'search')) {
-        this.suspect(e, c.target.position);
+        this.suspect(e, best.position);
       }
     } else if (!COMBAT.has(e.state)) {
       e.awareness = Math.max(0, e.awareness - interval * 0.05);
@@ -123,6 +148,8 @@ export class EnemyAI {
       return;
     }
     e.awareness = Math.max(e.awareness, Math.min(0.95, 0.35 + strength * 0.6));
+    // Soldiers advancing on an objective do not stop to investigate distant noises.
+    if (e.assault && strength < 0.9) return;
     e.squad.reportNoise(c.time, pos);
     if (strength >= 0.9) {
       // Close gunfire or an explosion: straight into combat, aiming towards the noise.
@@ -134,12 +161,12 @@ export class EnemyAI {
     }
   }
 
-  /** Called when hit: the enemy knows roughly where the shot came from. */
-  hurt(e: Enemy): void {
+  /** Called when hit: the soldier knows roughly where the shot came from. */
+  hurt(e: Enemy, info?: DamageInfo): void {
     const c = this.ctx;
     e.awareness = 1.2;
     e.suppression = Math.min(1, e.suppression + 0.5);
-    tmp.copy(c.target.position);
+    tmp.copy(info?.origin ?? c.target.position);
     tmp.x += rand(-4, 4);
     tmp.z += rand(-4, 4);
     e.threat.copy(tmp);
@@ -214,7 +241,9 @@ export class EnemyAI {
     e.hasCover = false;
     // With the player in sight, return fire first and look for cover after a couple of bursts.
     e.nextCoverSearch = c.time + (e.seesPlayer ? e.reactionTimer + rand(1.2, 2.6) : rand(0, 0.5));
-    e.suppressor = e.weapon.id === 'rpd' || Math.random() < 0.35;
+    // Machine gunners always lay down suppressive fire, some riflemen do; launchers never waste rounds.
+    const mg = e.weapon.id === 'rpd' || e.weapon.id === 'm60';
+    e.suppressor = !e.weapon.projectile && (mg || Math.random() < 0.35);
     if (!e.isStatic && e.role === 'patrol') c.mover.stop(e);
   }
 
@@ -305,26 +334,27 @@ export class EnemyAI {
 
   private combat(e: Enemy, dt: number): void {
     const c = this.ctx;
-    const t = c.target;
-    const seen = e.lastSeen < 0.45 && t.alive;
-    const dist = e.position.distanceTo(t.position);
+    const t = e.foe;
+    const seen = t !== null && e.lastSeen < 0.45 && t.alive;
+    const known0 = e.squad.known ? e.squad.lastKnown : e.threat;
+    const dist = e.position.distanceTo(t ? t.position : known0);
     if (seen) e.engageTime += dt;
     e.reactionTimer -= dt;
     e.input.lowered += (0 - e.input.lowered) * Math.min(1, dt * 6);
 
     // Aim at the player when visible, at the last known position otherwise.
     const known = e.squad.known ? e.squad.lastKnown : e.threat;
-    const aim = seen ? tmp.copy(t.center) : tmp.copy(known).setY(known.y + 1.1);
+    const aim = seen && t ? tmp.copy(t.center) : tmp.copy(known).setY(known.y + 1.1);
     this.aimAt(e, aim);
     e.aimPoint.copy(aim);
     const moving = Math.hypot(e.velocity.x, e.velocity.z) > 1.2;
     const canShoot = e.reactionTimer <= 0 && !moving && (!e.hasCover || e.peeking || e.coverHigh || e.isStatic);
-    if (seen && canShoot && dist < e.weapon.range) {
+    if (seen && canShoot && dist < e.weapon.range && dist > (e.weapon.minRange ?? 0)) {
       e.wantFire = true;
       // Poorly seen targets (deep foliage, dusk) get a wider cone, capped at double.
       e.fireError = 1 / clamp(e.visibility * 3, 0.5, 1);
-    } else if (!seen && e.suppressor && e.lastSeen < 4 && canShoot && e.engageTime > 1.5 && t.alive) {
-      e.wantFire = Math.random() < 0.5 || e.weapon.id === 'rpd';
+    } else if (!seen && e.suppressor && e.lastSeen < 4 && canShoot && e.engageTime > 1.5 && t?.alive) {
+      e.wantFire = Math.random() < 0.5 || e.weapon.id === 'rpd' || e.weapon.id === 'm60';
       e.fireError = 2.6;
     }
 
@@ -486,10 +516,10 @@ export class EnemyAI {
     e.hasCover = false;
   }
 
-  /** The player can see the hidden position (flanked) or is right on top of it. */
+  /** The foe can see the hidden position (flanked) or is right on top of it. */
   private coverCompromised(e: Enemy): boolean {
-    const t = this.ctx.target;
-    if (!e.seesPlayer || e.peeking) return false;
+    const t = e.foe;
+    if (!t || !e.seesPlayer || e.peeking) return false;
     tmp.copy(e.cover).setY(e.cover.y + (e.coverHigh ? 1.3 : 0.85));
     return this.ctx.perception.clearShot(t.eye, tmp) && t.position.distanceTo(e.cover) < 45;
   }
@@ -498,7 +528,7 @@ export class EnemyAI {
     const c = this.ctx;
     e.input.lowered += (0.2 - e.input.lowered) * 0.1;
     e.crouchTarget = 0;
-    const dist = e.position.distanceTo(c.target.position);
+    const dist = e.foe ? e.position.distanceTo(e.foe.position) : Infinity;
     if (e.lastSeen < 0.4 && dist < 22) {
       // Ran into the player: fight.
       this.endFlank(e);
@@ -576,9 +606,11 @@ export class EnemyAI {
       }
       const centre = e.squad.known ? e.squad.lastKnown : e.threat;
       if (e.assault) {
-        // Advancing: short pauses, tighter spread around the objective, quicker pace.
-        e.waitTimer = rand(0.4, 1.4);
-        if (c.nav.randomPointAround(centre, 9, tmp2)) c.mover.moveTo(e, tmp2, SPEED.advance);
+        // Advancing: short pauses, tighter spread around the objective, quicker pace. Far from the
+        // objective (war mode reinforcements) soldiers move at a run without stopping.
+        const far = Math.hypot(centre.x - e.position.x, centre.z - e.position.z) > 35;
+        e.waitTimer = far ? 0.1 : rand(0.4, 1.4);
+        if (c.nav.randomPointAround(centre, far ? 6 : 9, tmp2)) c.mover.moveTo(e, tmp2, far ? SPEED.cover * 0.9 : SPEED.advance);
         return;
       }
       e.waitTimer = rand(1.5, 3.5);

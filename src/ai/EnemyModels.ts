@@ -31,6 +31,7 @@ export interface EnemyGeometries {
   hair: BufferGeometry;
   hatPith: BufferGeometry;
   hatSoft: BufferGeometry;
+  hatHelmet: BufferGeometry;
   weapons: Record<EnemyWeaponId, BufferGeometry>;
 }
 
@@ -75,6 +76,10 @@ const WOOD = new Color(0.34, 0.19, 0.09);
 const WOOD_DARK = new Color(0.22, 0.12, 0.06);
 const METAL = new Color(0.075, 0.075, 0.08);
 const METAL_WORN = new Color(0.12, 0.115, 0.11);
+const BLACK = new Color(0.035, 0.036, 0.038);
+const OD = new Color(0.13, 0.15, 0.08);
+const BRASS = new Color(0.45, 0.33, 0.12);
+const RUBBER = new Color(0.03, 0.028, 0.025);
 
 function ak47(): BufferGeometry {
   const parts = [
@@ -127,6 +132,107 @@ function rpd(): BufferGeometry {
     place(new BoxGeometry(0.012, 0.05, 0.014), 0, 0.065, 0.76, 0, 0, 0, 1, 1, 1, METAL),
   ];
   return merge(parts);
+}
+
+function m16(): BufferGeometry {
+  const parts = [
+    // Upper and lower receiver with the carry handle on top.
+    place(new BoxGeometry(0.044, 0.07, 0.27), 0, 0.022, 0.03, 0, 0, 0, 1, 1, 1, BLACK),
+    place(new BoxGeometry(0.016, 0.03, 0.16), 0, 0.076, 0.02, 0, 0, 0, 1, 1, 1, BLACK),
+    place(new BoxGeometry(0.02, 0.012, 0.03), 0, 0.094, -0.04, 0, 0, 0, 1, 1, 1, BLACK),
+    // Round handguard, barrel, front sight and flash hider.
+    place(new CylinderGeometry(0.03, 0.028, 0.3, 8), 0, 0.03, 0.31, Math.PI / 2, 0, 0, 1, 1, 1, BLACK),
+    place(new CylinderGeometry(0.009, 0.009, 0.2, 6), 0, 0.03, 0.55, Math.PI / 2, 0, 0, 1, 1, 1, METAL),
+    place(new BoxGeometry(0.012, 0.07, 0.016), 0, 0.062, 0.47, 0, 0, 0, 1, 1, 1, BLACK),
+    place(new CylinderGeometry(0.012, 0.012, 0.055, 6), 0, 0.03, 0.66, Math.PI / 2, 0, 0, 1, 1, 1, METAL),
+    // Straight 20-round magazine and pistol grip.
+    place(new BoxGeometry(0.028, 0.13, 0.062), 0, -0.085, 0.07, 0.08, 0, 0, 1, 1, 1, METAL_WORN),
+    place(new BoxGeometry(0.03, 0.095, 0.036), 0, -0.055, -0.035, -0.32, 0, 0, 1, 1, 1, BLACK),
+    // Fixed stock, deeper towards the butt.
+    place(new BoxGeometry(0.04, 0.06, 0.12), 0, 0.012, -0.16, 0, 0, 0, 1, 1, 1, BLACK),
+    place(new BoxGeometry(0.042, 0.11, 0.15), 0, -0.012, -0.29, 0.06, 0, 0, 1, 1, 1, BLACK),
+  ];
+  return merge(parts);
+}
+
+function m60(): BufferGeometry {
+  const parts = [
+    place(new BoxGeometry(0.058, 0.085, 0.34), 0, 0.03, 0.05, 0, 0, 0, 1, 1, 1, METAL),
+    place(new BoxGeometry(0.056, 0.02, 0.15), 0, 0.083, 0.06, 0, 0, 0, 1, 1, 1, METAL_WORN),
+    // Barrel with gas cylinder, carrying handle and front sight.
+    place(new CylinderGeometry(0.016, 0.016, 0.58, 8), 0, 0.045, 0.5, Math.PI / 2, 0, 0, 1, 1, 1, METAL),
+    place(new CylinderGeometry(0.013, 0.013, 0.32, 6), 0, 0.012, 0.38, Math.PI / 2, 0, 0, 1, 1, 1, METAL_WORN),
+    place(new BoxGeometry(0.012, 0.06, 0.09), 0.036, 0.075, 0.33, 0, 0, 0.3, 1, 1, 1, METAL),
+    place(new BoxGeometry(0.012, 0.045, 0.014), 0, 0.075, 0.78, 0, 0, 0, 1, 1, 1, METAL),
+    place(new CylinderGeometry(0.02, 0.02, 0.05, 8), 0, 0.045, 0.81, Math.PI / 2, 0, 0, 1, 1, 1, METAL_WORN),
+    // Folded bipod.
+    place(new CylinderGeometry(0.006, 0.006, 0.32, 4), 0.02, 0.0, 0.6, Math.PI / 2, 0, 0, 1, 1, 1, METAL),
+    place(new CylinderGeometry(0.006, 0.006, 0.32, 4), -0.02, 0.0, 0.6, Math.PI / 2, 0, 0, 1, 1, 1, METAL),
+    // Forend, pistol grip and stock.
+    place(new BoxGeometry(0.07, 0.05, 0.13), 0, 0.012, 0.27, 0, 0, 0, 1, 1, 1, BLACK),
+    place(new BoxGeometry(0.032, 0.1, 0.04), 0, -0.055, -0.02, -0.3, 0, 0, 1, 1, 1, BLACK),
+    place(new BoxGeometry(0.046, 0.08, 0.3), 0, 0.0, -0.25, 0.05, 0, 0, 1, 1, 1, BLACK),
+    place(new BoxGeometry(0.048, 0.12, 0.03), 0, -0.02, -0.4, 0.05, 0, 0, 1, 1, 1, RUBBER),
+    // Belt hanging from the feed tray.
+    place(new BoxGeometry(0.02, 0.12, 0.05), -0.05, -0.02, 0.06, 0, 0, 0.3, 1, 1, 1, BRASS),
+  ];
+  return merge(parts);
+}
+
+function m79(): BufferGeometry {
+  const parts = [
+    place(new CylinderGeometry(0.025, 0.025, 0.36, 10), 0, 0.03, 0.29, Math.PI / 2, 0, 0, 1, 1, 1, OD),
+    place(new BoxGeometry(0.05, 0.065, 0.1), 0, 0.02, 0.06, 0, 0, 0, 1, 1, 1, METAL),
+    place(new BoxGeometry(0.03, 0.05, 0.012), 0, 0.075, 0.08, -0.3, 0, 0, 1, 1, 1, METAL_WORN),
+    place(new BoxGeometry(0.045, 0.035, 0.17), 0, -0.012, 0.22, 0, 0, 0, 1, 1, 1, WOOD),
+    place(new BoxGeometry(0.032, 0.085, 0.036), 0, -0.05, -0.02, -0.3, 0, 0, 1, 1, 1, WOOD_DARK),
+    place(new BoxGeometry(0.046, 0.085, 0.28), 0, -0.02, -0.18, 0.08, 0, 0, 1, 1, 1, WOOD),
+    place(new BoxGeometry(0.05, 0.11, 0.025), 0, -0.035, -0.33, 0.08, 0, 0, 1, 1, 1, RUBBER),
+  ];
+  return merge(parts);
+}
+
+function b40(): BufferGeometry {
+  // The tube rests on the shoulder: grip at the origin, warhead in front.
+  const warhead = new LatheGeometry(
+    [
+      [0, 0.24],
+      [0.012, 0.22],
+      [0.034, 0.15],
+      [0.042, 0.08],
+      [0.04, 0.0],
+      [0.018, -0.01],
+      [0, -0.01],
+    ].map(([x, y]) => new Vector2(x, y)),
+    10,
+  );
+  const parts = [
+    place(new CylinderGeometry(0.022, 0.022, 0.95, 10), 0, 0.06, 0.04, Math.PI / 2, 0, 0, 1, 1, 1, METAL_WORN),
+    place(new CylinderGeometry(0.033, 0.033, 0.27, 10), 0, 0.06, -0.02, Math.PI / 2, 0, 0, 1, 1, 1, WOOD),
+    place(new CylinderGeometry(0.03, 0.022, 0.08, 10), 0, 0.06, -0.46, Math.PI / 2, 0, 0, 1, 1, 1, METAL),
+    place(new BoxGeometry(0.03, 0.085, 0.036), 0, -0.02, 0.0, -0.25, 0, 0, 1, 1, 1, WOOD_DARK),
+    place(new BoxGeometry(0.012, 0.05, 0.012), 0, 0.1, 0.18, 0, 0, 0, 1, 1, 1, METAL),
+    place(warhead, 0, 0.06, 0.51, Math.PI / 2, 0, 0, 1, 1, 1, OD),
+  ];
+  return merge(parts);
+}
+
+/** M1 steel helmet with a cloth cover: a deep dome with a short flared rim. */
+function m1Helmet(): BufferGeometry {
+  const pts = [
+    [0.0, 0.16],
+    [0.06, 0.156],
+    [0.1, 0.138],
+    [0.128, 0.104],
+    [0.142, 0.06],
+    [0.149, 0.02],
+    [0.162, -0.012],
+    [0.166, -0.024],
+    [0.146, -0.006],
+    [0.13, 0.02],
+    [0.0, 0.05],
+  ].map(([x, y]) => new Vector2(x, y));
+  return place(new LatheGeometry(pts, 16), 0, 0.012, -0.012, -0.12, 0, 0, 0.94, 1, 1.07);
 }
 
 function pithHelmet(): BufferGeometry {
@@ -219,6 +325,7 @@ export function buildEnemyGeometries(): EnemyGeometries {
     head,
     hatPith: pithHelmet(),
     hatSoft: softHat(),
-    weapons: { ak47: ak47(), sks: sks(), rpd: rpd() },
+    hatHelmet: m1Helmet(),
+    weapons: { ak47: ak47(), sks: sks(), rpd: rpd(), b40: b40(), m16: m16(), m60: m60(), m79: m79() },
   };
 }

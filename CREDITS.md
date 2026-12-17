@@ -17,8 +17,11 @@ finns inga tredjepartslicenser för innehåll att ange.
 | Flod och risfält med reflektioner och strömmande vatten | Egen shader | `src/world/Water.ts` |
 | Himmel och omgivningsljus | Three.js `Sky`-shader och en procedurell omgivningsscen som förfiltreras med PMREM | `src/world/Environment.ts` |
 | Helikopter | Primitiver som slås ihop med vertexfärger | `src/world/Helicopter.ts` |
-| Vapen (M16A1, M1911A1, M60, Ithaca 37, M79, M26) | Geometri byggd i kod | `src/weapons/WeaponModels.ts` |
-| Fiendesoldater | Geometri byggd i kod med procedurell animation | `src/ai/EnemyModels.ts`, `src/ai/EnemyPose.ts` |
+| Förstapersonsvapen: M16A1, M1911A1, M60, Ithaca 37, M79, M26, AK-47, Typ 54, RPD, SKS, B40 och Typ 67-stavgranat | Geometri byggd i kod med en egen modelleringsverktygslåda (profiler, svarvade former, rundade lådor, projicerade UV-koordinater) och de procedurella metall-, trä- och plasttexturerna | `src/weapons/models/`, `src/weapons/WeaponModels.ts` |
+| Händer och ärmar i förstapersonsvy (amerikansk och nordvietnamesisk uniform) | Geometri byggd i kod | `src/weapons/models/Arms.ts` |
+| Soldater (nordvietnamesiska och amerikanska), M1-hjälm, vapen i tredjepersonsvy | Geometri byggd i kod med procedurell animation | `src/ai/EnemyModels.ts`, `src/ai/EnemyPose.ts`, `src/ai/EnemySpawns.ts` |
+| Flaggor vid krigslägets punkter (förenklad amerikansk flagga, röd flagga med gul stjärna, neutral flagga) | Ritas på canvas, fladdrar med vertexanimation | `src/game/war/CapturePoint.ts` |
+| Krigslägets HUD (förstärkningar, punkter, markörer, dödsflöde, ställning) | HTML och CSS | `src/ui/WarHud.ts`, `src/ui/styles.css` |
 | Ammunitionslådor | Geometri byggd i kod | `src/weapons/Pickups.ts` |
 | Rök, damm, gnistor, regn, mynningsflammor, hylsor, spårljus, kulhål | Partiklar och geometri i kod | `src/fx/`, `src/world/Weather.ts` |
 | Filmkorn, vinjett, färgtoning, skadeflimmer | Egen efterbehandlingseffekt (`FilmEffect`) | `src/render/PostProcessing.ts` |
@@ -30,7 +33,7 @@ envelopper och sömlösa loopar. Ljuden räknas ut till ljudbuffertar i webbläs
 
 | Ljud | Källkod |
 | --- | --- |
-| Skott för varje vapentyp (även fiendens AK-47, SKS och RPD), explosioner, avlägset artilleri | `src/audio/SoundBank.ts` |
+| Skott för varje vapentyp (även AK-47, SKS, RPD, Typ 54 och B40), raketer, explosioner, avlägset artilleri, visslande granater före nedslag | `src/audio/SoundBank.ts` |
 | Kulträffar och fotsteg för varje yta, kulvisslingar, kroppar och vapen som faller | `src/audio/SoundBank.ts` |
 | Mekaniska ljud: magasin, slutstycke, pumprepetering, eldväljare, hylsor, sprint | `src/audio/SoundBank.ts` |
 | Helikopterrotor, radiobrus och squelch, hjärtslag | `src/audio/SoundBank.ts` |

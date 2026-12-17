@@ -1,11 +1,13 @@
 import { Quaternion, Vector3 } from 'three';
 import type { CrowdAgent } from 'recast-navigation';
 import type { DamageInfo, Damageable } from '../combat/Damage';
+import { TEAM_GROUP, type Team } from '../combat/Teams';
 import { Group, groups, RAPIER, type Physics } from '../core/Physics';
 import { clamp } from '../core/math';
 import { Pose, computePose, type PoseInput } from './EnemyPose';
 import type { Appearance } from './EnemyRenderer';
 import { ENEMY_HEALTH, ENEMY_WEAPONS, HIT_ZONES, type EnemyWeaponDef } from './EnemyTypes';
+import type { Combatant } from './Perception';
 import type { Squad } from './Squad';
 
 export type EnemyState = 'idle' | 'patrol' | 'suspicious' | 'attack' | 'cover' | 'flank' | 'search' | 'dead';
@@ -24,14 +26,23 @@ export interface EnemySpawn {
   route?: Vector3[];
   /** Always kneels (bunker firing slits). */
   kneel?: boolean;
+  /** Side (default: North Vietnamese). */
+  team?: Team;
+  /** Display name for the kill feed. */
+  name?: string;
 }
 
 const UP = new Vector3(0, 1, 0);
 const tmpQ = new Quaternion();
 const tmpV = new Vector3();
 
-/** One enemy soldier: body, hit boxes, animation inputs and AI memory. */
+/**
+ * One AI soldier: body, hit boxes, animation inputs and AI memory. In the campaign every soldier is
+ * an enemy; in war mode soldiers fight on both sides.
+ */
 export class Enemy implements Damageable {
+  readonly team: Team;
+  readonly name: string;
   readonly position = new Vector3();
   readonly velocity = new Vector3();
   readonly pose = new Pose();
@@ -55,6 +66,13 @@ export class Enemy implements Damageable {
   onKilled: ((e: Enemy, info: DamageInfo) => void) | null = null;
   onHurt: ((e: Enemy, info: DamageInfo) => void) | null = null;
 
+  /** This soldier as seen by others (updated every frame by the manager). */
+  readonly asTarget: Combatant;
+  /** The opponent this soldier is currently fighting (the player in the campaign). */
+  foe: Combatant | null = null;
+  /** Game time of this soldier's last shot (others notice muzzle flashes). */
+  lastShot = -99;
+
   // --- AI memory (owned by EnemyAI) ---
   state: EnemyState = 'idle';
   stateTime = 0;
@@ -64,9 +82,9 @@ export class Enemy implements Damageable {
   threatKnown = false;
   /** Ordered to advance on a position (counter-attack, extraction waves): never gives up searching. */
   assault = false;
-  /** Time since the player was last seen by this enemy. */
+  /** Time since the foe was last seen by this soldier. */
   lastSeen = Infinity;
-  /** True while the player is visible this perception tick. */
+  /** True while the foe is visible this perception tick. */
   seesPlayer = false;
   visibility = 0;
   perceptionTimer = Math.random() * 0.25;
@@ -126,6 +144,8 @@ export class Enemy implements Damageable {
     private readonly physics: Physics,
     spawn: EnemySpawn,
   ) {
+    this.team = spawn.team ?? 'nva';
+    this.name = spawn.name ?? 'Fiende';
     this.position.copy(spawn.position);
     this.home.copy(spawn.position);
     this.homeYaw = spawn.facing;
@@ -156,9 +176,23 @@ export class Enemy implements Damageable {
       weapon: spawn.look.weapon,
     };
 
+    this.asTarget = {
+      position: new Vector3().copy(spawn.position),
+      eye: new Vector3().copy(spawn.position),
+      center: new Vector3().copy(spawn.position),
+      stance: 'stand',
+      speed: 0,
+      sprinting: false,
+      sinceShot: 99,
+      alive: true,
+      team: this.team,
+      name: this.name,
+    };
+
+    const group = TEAM_GROUP[this.team];
     // Hit boxes are sensors: bullets (ray casts) find them, characters walk through them.
     const sensor = (desc: RAPIER.ColliderDesc, scale: number): RAPIER.Collider =>
-      physics.addCollider(desc.setSensor(true).setCollisionGroups(groups(Group.ENEMY, Group.PROJECTILE)).setEnabled(false), {
+      physics.addCollider(desc.setSensor(true).setCollisionGroups(groups(group, Group.PROJECTILE)).setEnabled(false), {
         surface: 'flesh',
         owner: this,
         damageScale: scale,
@@ -168,7 +202,7 @@ export class Enemy implements Damageable {
     this.hitLegs = [sensor(RAPIER.ColliderDesc.capsule(0.3, 0.095), HIT_ZONES.legs), sensor(RAPIER.ColliderDesc.capsule(0.3, 0.095), HIT_ZONES.legs)];
     // Solid body that only the player collides with.
     this.blocker = physics.addCollider(
-      RAPIER.ColliderDesc.capsule(0.5, 0.3).setCollisionGroups(groups(Group.ENEMY, Group.PLAYER)).setEnabled(false),
+      RAPIER.ColliderDesc.capsule(0.5, 0.3).setCollisionGroups(groups(group, Group.PLAYER)).setEnabled(false),
       { surface: 'flesh', owner: this, damageScale: 1 },
     );
     computePose(this.input, this.pose);
@@ -180,6 +214,19 @@ export class Enemy implements Damageable {
 
   getCenter(out: Vector3): Vector3 {
     return out.copy(this.pose.pelvis).addScaledVector(this.pose.spine, 0.25);
+  }
+
+  /** Refreshes the snapshot other soldiers target. */
+  updateTarget(time: number): void {
+    const t = this.asTarget;
+    t.position.copy(this.position);
+    t.eye.copy(this.pose.head);
+    this.getCenter(t.center);
+    t.stance = this.input.crouch > 0.3 ? 'crouch' : 'stand';
+    t.speed = this.input.speed;
+    t.sprinting = this.input.run > 0.5;
+    t.sinceShot = time - this.lastShot;
+    t.alive = this.alive && this.active;
   }
 
   /** Enables or disables the colliders (dormant and dead enemies have none). */

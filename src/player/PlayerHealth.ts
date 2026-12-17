@@ -1,5 +1,6 @@
 import type { Vector3 } from 'three';
 import type { DamageInfo, Damageable } from '../combat/Damage';
+import type { Team } from '../combat/Teams';
 import type { EventBus } from '../core/EventBus';
 import type { GameEvents } from '../core/GameEvents';
 import type { PlayerController } from './PlayerController';
@@ -19,6 +20,11 @@ export class PlayerHealth implements Damageable {
   /** Multiplier on explosion damage to the player (own grenades are dangerous, not instantly lethal at the edge). */
   explosiveScale = 1;
   invulnerable = false;
+  /** The player's side (war mode can make the player North Vietnamese). */
+  team: Team = 'us';
+  readonly isPlayer = true;
+  /** The last damage that hit the player (war mode: who killed you). */
+  lastHit: DamageInfo | null = null;
 
   constructor(
     private readonly player: PlayerController,
@@ -32,6 +38,7 @@ export class PlayerHealth implements Damageable {
   applyDamage(info: DamageInfo): void {
     if (!this.alive || this.invulnerable) return;
     const amount = info.amount * (info.explosive ? this.explosiveScale : 1);
+    this.lastHit = info;
     this.health = Math.max(0, this.health - amount);
     this.sinceDamage = 0;
     this.events.emit('playerHit', { amount, direction: info.direction.clone(), explosive: info.explosive });

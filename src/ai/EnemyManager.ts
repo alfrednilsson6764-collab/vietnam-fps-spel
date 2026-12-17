@@ -1,6 +1,7 @@
 import { type PerspectiveCamera, Vector3 } from 'three';
 import type { CrowdAgent } from 'recast-navigation';
 import type { DamageInfo, DamageSystem } from '../combat/Damage';
+import type { Team } from '../combat/Teams';
 import type { EventBus } from '../core/EventBus';
 import type { GameEvents } from '../core/GameEvents';
 import { clamp } from '../core/math';
@@ -16,7 +17,7 @@ import { EnemyRenderer } from './EnemyRenderer';
 import type { SquadSpawn } from './EnemySpawns';
 import type { DifficultyDef } from './EnemyTypes';
 import type { Navigation } from './navigation/Navigation';
-import { Perception, type PerceptionWorld, type PlayerTarget } from './Perception';
+import { type Combatant, Perception, type PerceptionWorld } from './Perception';
 import { Squad } from './Squad';
 
 export interface EnemyWorld extends PerceptionWorld {
@@ -44,7 +45,9 @@ export interface EnemyManagerDeps {
 
 const ACTIVATE = 190;
 const DEACTIVATE = 240;
-const MAX_ENEMIES = 48;
+const MAX_ENEMIES = 56;
+/** Opponents checked per perception tick (nearest first). */
+const MAX_CANDIDATES = 4;
 /** Crowd flags: anticipate turns, obstacle avoidance, separation, visibility + topology optimisation. */
 const CROWD_FLAGS = 1 | 2 | 4 | 8 | 16;
 
@@ -65,7 +68,15 @@ export class EnemyManager implements EnemyMover {
   kills = 0;
   /** Debug/test: when false, enemies only animate (no AI, weapons or crowd movement). */
   aiEnabled = true;
-  private readonly target: PlayerTarget;
+  /** The player's side; AI soldiers of the same side are the player's allies. */
+  playerTeam: Team = 'us';
+  /**
+   * War mode: soldiers on both sides fight each other, hear each other's gunfire and stay active
+   * wherever they are on the battlefield.
+   */
+  warMode = false;
+  private readonly target: Combatant;
+  private readonly candDist: number[] = [];
   private readonly ctx: AIContext;
   private readonly speedOf = new Map<Enemy, number>();
   private playerAgent: CrowdAgent | null = null;
@@ -88,10 +99,13 @@ export class EnemyManager implements EnemyMover {
       sprinting: false,
       sinceShot: 99,
       alive: true,
+      team: 'us',
+      name: 'Du',
     };
     this.ctx = {
       time: 0,
       target: this.target,
+      candidates: (e, out) => this.candidates(e, out),
       nav: d.nav,
       cover: d.cover,
       perception: this.perception,
@@ -105,8 +119,51 @@ export class EnemyManager implements EnemyMover {
     this.listen();
   }
 
-  get playerTarget(): PlayerTarget {
+  get playerTarget(): Combatant {
     return this.target;
+  }
+
+  /** Sets the player's side (war mode). */
+  setPlayerTeam(team: Team): void {
+    this.playerTeam = team;
+    this.target.team = team;
+    this.gunner.setPlayerTeam(team);
+  }
+
+  /**
+   * Opponents of `e` worth a look this tick: the player when hostile, and in war mode the nearest
+   * living soldiers of the other side within sight range.
+   */
+  private candidates(e: Enemy, out: Combatant[]): number {
+    out.length = 0;
+    const dist = this.candDist;
+    dist.length = 0;
+    const push = (t: Combatant, d: number): void => {
+      // Keep the list sorted, nearest first, at most MAX_CANDIDATES long.
+      let i = out.length;
+      while (i > 0 && (dist[i - 1] as number) > d) i--;
+      if (i >= MAX_CANDIDATES) return;
+      out.splice(i, 0, t);
+      dist.splice(i, 0, d);
+      if (out.length > MAX_CANDIDATES) {
+        out.pop();
+        dist.pop();
+      }
+    };
+    if (this.target.team !== e.team) push(this.target, e.position.distanceTo(this.target.position));
+    if (!this.warMode) return out.length;
+    const range = this.perception.range * this.perception.light + 10;
+    const r2 = range * range;
+    for (const o of this.enemies) {
+      if (o.team === e.team || !o.alive || !o.active) continue;
+      const d2 = o.position.distanceToSquared(e.position);
+      if (d2 < r2) push(o.asTarget, Math.sqrt(d2));
+    }
+    // The current foe stays in the list so that it is not dropped for a closer, hidden one.
+    if (e.foe && e.foe.alive && !out.includes(e.foe) && e.foe.position.distanceToSquared(e.position) < r2) {
+      out[out.length >= MAX_CANDIDATES ? MAX_CANDIDATES - 1 : out.length] = e.foe;
+    }
+    return out.length;
   }
 
   setDifficulty(def: DifficultyDef): void {
@@ -117,7 +174,7 @@ export class EnemyManager implements EnemyMover {
 
   /** Creates a squad from spawn data. */
   spawnSquad(spec: SquadSpawn): Squad {
-    const squad = new Squad(spec.name);
+    const squad = new Squad(spec.name, spec.team ?? spec.members[0]?.team ?? 'nva');
     for (const s of spec.members) {
       if (this.enemies.length >= MAX_ENEMIES) break;
       const e = this.createEnemy(s);
@@ -132,7 +189,7 @@ export class EnemyManager implements EnemyMover {
   private createEnemy(s: EnemySpawn): Enemy {
     const e = new Enemy(this.d.physics, s);
     e.onKilled = (en, info) => this.killed(en, info);
-    e.onHurt = (en) => this.ai.hurt(en);
+    e.onHurt = (en, info) => this.ai.hurt(en, info);
     this.d.damage.register(e);
     this.enemies.push(e);
     return e;
@@ -147,52 +204,117 @@ export class EnemyManager implements EnemyMover {
     }
     e.hasMoveTarget = false;
     this.d.damage.unregister(e);
-    if (info.source === 'player') this.kills++;
-    this.d.events.emit('enemyKilled', { position: e.position.clone(), headshot: info.zoneScale >= 2, byPlayer: info.source === 'player' });
+    const byPlayer = info.source === 'player';
+    if (byPlayer) this.kills++;
+    this.d.events.emit('enemyKilled', {
+      position: e.position.clone(),
+      headshot: info.zoneScale >= 2,
+      byPlayer,
+      team: e.team,
+      name: e.name,
+      killer: byPlayer ? this.target.name : info.attacker,
+      killerTeam: byPlayer ? this.playerTeam : info.team,
+      weapon: info.weapon,
+    });
     // Squad mates hear him go down.
+    const from = info.origin ?? (byPlayer ? this.target.position : e.position);
     for (const m of e.squad.members) {
-      if (m !== e && m.alive && m.active && m.position.distanceTo(e.position) < 60) this.ai.hear(m, this.target.position, 1);
+      if (m !== e && m.alive && m.active && m.position.distanceTo(e.position) < 60) this.ai.hear(m, from, 1);
     }
+  }
+
+  /** Removes a soldier for good (war mode: bodies are cleared away after a while). */
+  remove(e: Enemy): void {
+    if (e.alive) {
+      e.alive = false;
+      this.d.damage.unregister(e);
+    }
+    this.ai.releaseCover(e);
+    if (e.agent) {
+      this.d.nav.crowd.removeAgent(e.agent);
+      e.agent = null;
+    }
+    e.dispose();
+    const i = this.enemies.indexOf(e);
+    if (i >= 0) this.enemies.splice(i, 1);
+    const sq = e.squad.members.indexOf(e);
+    if (sq >= 0) e.squad.members.splice(sq, 1);
+    if (e.squad.flanker === e) e.squad.flanker = null;
+    this.speedOf.delete(e);
+  }
+
+  /** Removes every soldier and squad (switching to war mode). */
+  clear(): void {
+    for (const e of [...this.enemies]) this.remove(e);
+    this.squads.length = 0;
+    this.zones.clear();
+  }
+
+  /** Adds a soldier to an existing squad (war mode reinforcements). */
+  spawnInto(squad: Squad, spec: EnemySpawn): Enemy | null {
+    if (this.enemies.length >= MAX_ENEMIES) return null;
+    const e = this.createEnemy(spec);
+    e.squad = squad;
+    squad.members.push(e);
+    return e;
+  }
+
+  get capacity(): number {
+    return MAX_ENEMIES;
   }
 
   // ---------------------------------------------------------------- hearing
 
+  /**
+   * The side that made a sound: the player's own, or the AI soldier's (war mode only; in the
+   * campaign enemies only react to the player).
+   */
+  private noiseTeam(byPlayer: boolean, team: Team | undefined): Team | null {
+    if (byPlayer) return this.playerTeam;
+    return this.warMode && team ? team : null;
+  }
+
   private listen(): void {
     const ev = this.d.events;
     ev.on('shot', (s) => {
-      if (!s.byPlayer) return;
-      this.noise(s.position, 260 * s.loudness, 0.12, 55);
+      const team = this.noiseTeam(s.byPlayer, s.team);
+      if (!team) return;
+      // In a running battle soldiers only react to gunfire fairly close by.
+      this.noise(s.position, (s.byPlayer ? 260 : 130) * s.loudness, 0.12, s.byPlayer ? 55 : 40, team);
     });
     ev.on('explosion', (x) => {
-      if (!x.byPlayer) return;
-      this.noise(x.position, 300, 0.15, 70);
+      const team = this.noiseTeam(x.byPlayer, x.team);
+      if (!team) return;
+      this.noise(x.position, x.byPlayer ? 300 : 150, 0.15, 70, team);
     });
     ev.on('footstep', (f) => {
       if (!f.byPlayer) return;
       const r = (3 + f.intensity * 12) * (f.surface === 'water' ? 1.4 : f.surface === 'wood' ? 1.2 : 1);
       for (const e of this.enemies) {
-        if (!e.alive || !e.active) continue;
+        if (!e.alive || !e.active || e.team === this.playerTeam) continue;
         const dist = e.position.distanceTo(f.position);
         if (dist < r) this.ai.hear(e, f.position, 0.45 * (1 - dist / r));
       }
     });
     ev.on('impact', (i) => {
-      if (!i.byPlayer) return;
+      const team = this.noiseTeam(i.byPlayer, i.team);
+      if (!team) return;
+      const shooter = i.byPlayer ? this.target.position : (i.origin ?? i.position);
       for (const e of this.enemies) {
-        if (!e.alive || !e.active) continue;
+        if (!e.alive || !e.active || e.team === team) continue;
         const dist = e.pose.pelvis.distanceTo(i.position);
         if (dist < 4.5) {
           this.ai.suppress(e, 0.35 * (1 - dist / 4.5) + 0.1);
-          this.ai.hear(e, this.approx(this.target.position, 6), 1);
+          this.ai.hear(e, this.approx(shooter, 6), 1);
         }
       }
     });
   }
 
-  /** Gunfire or an explosion at `pos`: enemies within `radius` react (close ones fight at once). */
-  private noise(pos: Vector3, radius: number, errorFrac: number, closeRange: number): void {
+  /** Gunfire or an explosion at `pos` by `team`: the other side within `radius` reacts (close ones fight at once). */
+  private noise(pos: Vector3, radius: number, errorFrac: number, closeRange: number, team: Team): void {
     for (const e of this.enemies) {
-      if (!e.alive || !e.active) continue;
+      if (!e.alive || !e.active || e.team === team) continue;
       const dist = e.position.distanceTo(pos);
       if (dist > radius) continue;
       const strength = dist < closeRange ? 1 : 0.85 * (1 - (dist - closeRange) / (radius - closeRange)) + 0.15;
@@ -270,7 +392,8 @@ export class EnemyManager implements EnemyMover {
     const p = this.target.position;
     for (const e of this.enemies) {
       if (!e.alive) continue;
-      const dist = e.position.distanceTo(p);
+      // War mode: the whole battle is simulated, wherever the player is.
+      const dist = this.warMode ? 0 : e.position.distanceTo(p);
       if (!e.active) {
         if (dist < ACTIVATE && (e.isStatic || this.d.nav.isAreaReady(e.position.x, e.position.z, 24))) this.activate(e);
       } else if (dist > DEACTIVATE && (e.state === 'idle' || e.state === 'patrol')) {
@@ -303,7 +426,7 @@ export class EnemyManager implements EnemyMover {
   // ---------------------------------------------------------------- frame
 
   /** Updates the target snapshot (call before `update`). */
-  setPlayer(p: { position: Vector3; eye: Vector3; height: number; stance: PlayerTarget['stance']; speed: number; sprinting: boolean; sinceShot: number; alive: boolean }): void {
+  setPlayer(p: { position: Vector3; eye: Vector3; height: number; stance: Combatant['stance']; speed: number; sprinting: boolean; sinceShot: number; alive: boolean }): void {
     const t = this.target;
     t.position.copy(p.position);
     t.eye.copy(p.eye);
@@ -336,11 +459,16 @@ export class EnemyManager implements EnemyMover {
         this.ai.orderFlank(s);
       }
 
+      this.gunner.time = this.time;
+      for (const e of this.enemies) e.updateTarget(this.time);
       if (this.aiEnabled) {
         for (const e of this.enemies) {
           if (!e.active || !e.alive) continue;
+          // Campaign: the player is the only foe.
+          if (!this.warMode && e.team !== this.playerTeam) e.foe = this.target;
           this.ai.think(e, dt);
-          this.gunner.update(e, dt, e.wantFire && this.target.alive, e.aimPoint, e.fireError, this.target, this.camera);
+          const foe = e.foe;
+          this.gunner.update(e, dt, e.wantFire && foe !== null && foe.alive, e.aimPoint, e.fireError, foe, this.target, this.camera);
         }
         if (this.d.nav.crowd.getActiveAgentCount() > 0) this.d.nav.crowd.update(Math.min(dt, 0.1));
       }
@@ -386,6 +514,26 @@ export class EnemyManager implements EnemyMover {
     const squad = this.spawnSquad(spec);
     for (const e of squad.members) this.ai.assault(e, target);
     return squad;
+  }
+
+  /**
+   * War mode: sends a squad to hold or take `pos`. Members still fighting finish their fight first;
+   * `changed` re-routes everyone who is not fighting (a new objective).
+   */
+  orderSquad(squad: Squad, pos: Vector3, changed: boolean): void {
+    const fighting = squad.inContact(this.time, 8);
+    if (!fighting) {
+      squad.lastKnown.copy(pos);
+      squad.known = true;
+    }
+    for (const e of squad.members) {
+      if (!e.alive) continue;
+      e.home.copy(pos);
+      const combat = e.state === 'attack' || e.state === 'cover' || e.state === 'flank';
+      if (combat) continue;
+      const calm = e.state === 'idle' || e.state === 'patrol' || e.state === 'suspicious';
+      if (calm || !e.assault || (changed && !fighting)) this.ai.assault(e, pos);
+    }
   }
 
   /** Sends the mobile survivors of a zone after `target` (counter-attack). */

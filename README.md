@@ -7,6 +7,9 @@ sedan håller landningszonen tills helikoptern hämtar dig.
 Uppdraget och alla personer, enheter och platser i spelet är påhittade. Spelet skildrar inga
 verkliga händelser.
 
+Utöver kampanjen finns ett **krigsläge** där du väljer sida, USA eller Nordvietnam, och strider
+tillsammans med datorstyrda soldater mot motståndarsidans soldater om tre punkter i dalen.
+
 All grafik och allt ljud skapas procedurellt när spelet laddas. Det finns inga nedladdade
 texturer, modeller eller ljudfiler (se [CREDITS.md](CREDITS.md)).
 
@@ -67,6 +70,8 @@ npm run preview
 | 1–5 / mushjul | Byt vapen |
 | G | Kasta handgranat |
 | F | Hämta ammunition från lådor |
+| V | Krigsläge (USA): beställ artillerield dit du siktar |
+| Tab (håll) | Krigsläge: visa ställningen |
 | Esc / P | Paus |
 | F3 | Visa bildfrekvens och felsökningsinformation |
 
@@ -74,14 +79,28 @@ Huka ligger på C och inte på Ctrl, eftersom Ctrl+W stänger fliken i webbläsa
 
 ### Vapen
 
+Vilka vapen du har beror på vilken sida du spelar. I kampanjen och som amerikan i krigsläget:
+
 1. **M16A1**: automatkarbin med automateld och enkelskott
 2. **M1911A1**: pistol
 3. **M60**: kulspruta
 4. **Ithaca 37**: pumphagelgevär som laddas en patron i taget
 5. **M79**: granatgevär
 
-Handgranaterna (M26) kastas med G. Ammunitionslådor finns vid landningszonen, vid vadstället, vid
-risfälten och i byn. Varje låda räcker till två påfyllningar.
+Handgranaterna (M26) kastas med G.
+
+Som nordvietnamesisk soldat i krigsläget:
+
+1. **AK-47 (Typ 56)**: automatkarbin med automateld och enkelskott
+2. **Typ 54**: pistol
+3. **RPD**: lätt kulspruta med trumma
+4. **SKS (Typ 56)**: halvautomatiskt gevär som laddas med laddkam
+5. **B40 (RPG-2)**: raketgevär med bakåtflamma
+
+Stavgranaterna (Typ 67) kastas med G.
+
+Ammunitionslådor finns vid landningszonen, vid vadstället, vid risfälten och i byn, och i
+krigsläget vid båda sidornas baser. Varje låda räcker till två påfyllningar.
 
 ## Uppdraget
 
@@ -95,6 +114,37 @@ risfälten och i byn. Varje låda räcker till två påfyllningar.
 
 Kompassen överst på skärmen pekar mot nästa mål. Hälsan återhämtar sig långsamt när du inte tar
 skada. Om du stupar fortsätter du från senaste kontrollpunkten.
+
+## Krigsläget
+
+Välj **Krigsläge: USA mot Nordvietnam** i huvudmenyn och sedan sida. Slaget står om tre punkter:
+
+- **A · Flodbunkern** vid vadstället
+- **B · Risfälten**
+- **C · Dammbunkern** vid byns damm
+
+Amerikanerna utgår från eldbasen i nordväst och nordvietnameserna från byns södra port. Du strider
+i en av din sidas grupper. De datorstyrda soldaterna i båda lagen får order av sin befälhavare:
+de erövrar neutrala punkter, anfaller motståndarens och försvarar sina egna när de hotas.
+
+En punkt erövras genom att stå i den utan motståndare. Flera soldater erövrar snabbare, och om båda
+sidorna finns i punkten är den omstridd. Flaggan visar vem som håller den. Varje stupad soldat
+kostar sin sida en förstärkning, och den sida som håller färre punkter förlorar dessutom
+förstärkningar med jämna mellanrum. Den sida vars förstärkningar tar slut först har förlorat.
+
+Sidorna har olika resurser:
+
+| | USA | Nordvietnam |
+| --- | --- | --- |
+| Soldater | 10 | 15 |
+| Förstärkningar | 175 | 200 |
+| Återinträde | efter 10 s | efter 5 s |
+| Vapen | M16, M60, M79 | AK-47, SKS, RPD, B40 |
+| Särskilt | Artilleri var 75:e sekund. Spelaren beställer med V, annars skjuter befälhavaren själv. | Tunnlar: återinträde även vid punkter där striden pågår |
+
+När du stupar väljer du var du vill återinträda: vid basen eller vid en punkt som din sida håller.
+Det finns ingen eld mot egna: dina skott och granater skadar inte dina kamrater. Blå markörer
+visar dina kamrater, och dödsflödet uppe till höger visar vem som fällde vem och med vilket vapen.
 
 ## Fienderna
 
@@ -125,6 +175,8 @@ integrerad grafik och **Hög** för datorer med separat grafikkort.
 | --- | --- |
 | `?quality=low`, `medium` eller `high` | Väljer grafikkvalitet för sessionen |
 | `?debug` | Visar felsökningsöverlägget och exponerar `window.__game` |
+| `?autoplay` | Startar kampanjen direkt (för tester) |
+| `?autoplay&war=us` eller `war=nva` | Startar krigsläget direkt på vald sida (för tester) |
 
 ## Teknik
 
@@ -145,10 +197,11 @@ src/
   player/    rörelse, kamera, hälsa
   weapons/   vapendata, vapensystem, modeller, projektiler, ammunitionslådor
   ai/        fiender: perception, beslut, skytte, grupper, navigering, rendering
-  combat/    skadesystem
+  combat/    skadesystem och lag
   fx/        partiklar, mynningsflammor, hylsor, spårljus, hål
   audio/     ljudsyntes, ljudmotor och spelets ljuddesign
   game/      spelets tillstånd och uppdraget
+  game/war/  krigsläget: punkter, förstärkningar, order, återinträde, artilleri
   ui/        HUD, kompass, menyer, laddningsskärm
 ```
 

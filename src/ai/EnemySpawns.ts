@@ -1,4 +1,5 @@
 import { Color, Vector3 } from 'three';
+import type { Team } from '../combat/Teams';
 import { Random } from '../core/Random';
 import { POI, type P2 } from '../world/Layout';
 import type { Fortification, Village } from '../world/Village';
@@ -11,6 +12,8 @@ export interface SquadSpawn {
   /** Mission area the squad belongs to (used by the mission flow). */
   zone: 'jungle' | 'river' | 'paddies' | 'village' | 'extraction';
   members: EnemySpawn[];
+  /** Side (default: from the first member, else North Vietnamese). */
+  team?: Team;
 }
 
 export interface SpawnWorld {
@@ -21,8 +24,44 @@ export interface SpawnWorld {
 
 const rng = new Random(1968 * 3);
 
+/** American skin tones and hair colours (war mode). */
+const US_SKIN: [number, number, number][] = [
+  [0.86, 0.66, 0.53],
+  [0.8, 0.6, 0.46],
+  [0.68, 0.48, 0.34],
+  [0.46, 0.31, 0.21],
+  [0.34, 0.23, 0.16],
+];
+const US_HAIR: [number, number, number][] = [
+  [0.05, 0.04, 0.03],
+  [0.16, 0.1, 0.05],
+  [0.32, 0.22, 0.12],
+  [0.5, 0.4, 0.22],
+];
+
+/** A soldier's look for a uniform kind and weapon (varied per call). */
+export function soldierLook(kind: UniformKind, weapon: EnemyWeaponId): Appearance {
+  return appearance(kind, weapon);
+}
+
 function appearance(kind: UniformKind, weapon: EnemyWeaponId): Appearance {
   const j = (c: number, a: number): number => c * (1 + rng.range(-a, a));
+  if (kind === 'us') {
+    const tone = US_SKIN[rng.int(0, US_SKIN.length - 1)] as [number, number, number];
+    const hair = US_HAIR[rng.int(0, US_HAIR.length - 1)] as [number, number, number];
+    const v = rng.range(0.88, 1.12);
+    return {
+      // OG-107 jungle fatigues, M1956 webbing and a helmet with a cloth cover.
+      uniform: new Color(0.15 * v, 0.17 * v, 0.1 * v),
+      trousers: new Color(0.14 * v, 0.16 * v, 0.095 * v),
+      skin: new Color(j(tone[0], 0.04), j(tone[1], 0.04), j(tone[2], 0.04)),
+      gear: new Color(j(0.24, 0.08), j(0.23, 0.08), j(0.15, 0.08)),
+      hat: 'helmet',
+      hatColor: new Color(j(0.19, 0.08), j(0.21, 0.08), j(0.12, 0.08)),
+      hair: new Color(...hair),
+      weapon,
+    };
+  }
   const skin = new Color(j(0.8, 0.06), j(0.62, 0.06), j(0.47, 0.06));
   if (kind === 'dark') {
     const v = rng.range(0.85, 1.25);

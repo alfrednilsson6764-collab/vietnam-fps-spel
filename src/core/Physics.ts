@@ -13,6 +13,8 @@ export const Group = {
   TRIGGER: 1 << 4,
   /** Thin vegetation that blocks bullets partly and sight, but not movement. */
   FOLIAGE: 1 << 5,
+  /** Hit boxes and blockers of American soldiers (war mode); ENEMY holds the North Vietnamese ones. */
+  US: 1 << 6,
 } as const;
 
 export const groups = (membership: number, filter: number): number => ((membership & 0xffff) << 16) | (filter & 0xffff);

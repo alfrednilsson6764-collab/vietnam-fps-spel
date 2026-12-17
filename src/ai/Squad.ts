@@ -1,4 +1,5 @@
 import { Vector3 } from 'three';
+import type { Team } from '../combat/Teams';
 import type { Enemy } from './Enemy';
 
 /**
@@ -16,10 +17,15 @@ export class Squad {
   flanker: Enemy | null = null;
   /** Game time when the next flank may be ordered. */
   nextFlank = 0;
+  /** War mode: the capture point this squad was sent to (null = none). */
+  objective: string | null = null;
   private alertAt = Infinity;
   private readonly alertPos = new Vector3();
 
-  constructor(readonly name: string) {}
+  constructor(
+    readonly name: string,
+    readonly team: Team = 'nva',
+  ) {}
 
   get aliveCount(): number {
     let n = 0;

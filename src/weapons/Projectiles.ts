@@ -13,6 +13,7 @@ import {
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { DamageSource, DamageSystem } from '../combat/Damage';
+import { enemyOf, hostileMask, TEAM_GROUP, type Team } from '../combat/Teams';
 import { isDamageable } from '../combat/Damage';
 import type { EventBus } from '../core/EventBus';
 import type { GameEvents } from '../core/GameEvents';
@@ -46,6 +47,13 @@ interface Projectile {
   impact: boolean;
   source: DamageSource;
   trail: number;
+  /** Side that fired it (no friendly fire) and the shooter's name for the kill feed. */
+  team: Team;
+  attacker: string;
+  origin: Vector3;
+  /** Ray-cast groups and the collider to skip (the player for the player's own rounds). */
+  filter: number;
+  exclude: RAPIER.Collider | undefined;
 }
 
 const KINDS: ProjectileKind[] = ['gl', 'rocket', 'frag', 'stick'];
@@ -68,7 +76,8 @@ export class Projectiles {
   private readonly dir = new Vector3();
   private readonly tmp = new Vector3();
   private readonly q = new Quaternion();
-  private readonly filter = groups(Group.PROJECTILE, Group.WORLD | Group.ENEMY);
+  /** The player's side (war mode can make the player North Vietnamese). */
+  playerTeam: Team = 'us';
 
   constructor(
     private readonly physics: Physics,
@@ -133,7 +142,14 @@ export class Projectiles {
     return this.items.length;
   }
 
-  launch(def: ProjectileDef, position: Vector3, velocity: Vector3, source: DamageSource = 'player'): void {
+  /**
+   * Fires a grenade, 40 mm round or rocket. The player's rounds pass through the player and allies;
+   * AI soldiers' rounds (`source` 'enemy', with their `team`) pass through their own side.
+   */
+  launch(def: ProjectileDef, position: Vector3, velocity: Vector3, source: DamageSource = 'player', team?: Team, attacker = 'Du'): void {
+    const side = team ?? this.playerTeam;
+    const byPlayer = source === 'player';
+    const filter = groups(Group.PROJECTILE, Group.WORLD | (byPlayer ? TEAM_GROUP[enemyOf(side)] : hostileMask(side, this.playerTeam)));
     if (this.items.length >= MAX) this.detonate(0);
     const kind = def.kind;
     const impact = def.fuse <= 0;
@@ -158,6 +174,11 @@ export class Projectiles {
       impact,
       source,
       trail: 0,
+      team: side,
+      attacker,
+      origin: position.clone(),
+      filter,
+      exclude: byPlayer ? this.exclude : undefined,
     });
   }
 
@@ -215,7 +236,7 @@ export class Projectiles {
     const len = p.vel.length() * h;
     if (len < 1e-5) return false;
     this.dir.copy(p.vel).normalize();
-    const hit = this.physics.raycast(p.pos, this.dir, len + 0.03, this.filter, this.exclude);
+    const hit = this.physics.raycast(p.pos, this.dir, len + 0.03, p.filter, p.exclude);
 
     // Water entry along this step.
     const next = this.tmp.copy(p.pos).addScaledVector(this.dir, hit ? Math.min(len, hit.distance) : len);
@@ -243,7 +264,18 @@ export class Projectiles {
         // Unarmed: a heavy blunt hit, then it tumbles as a dud.
         const owner = hit.info?.owner;
         if (isDamageable(owner) && owner.alive) {
-          owner.applyDamage({ amount: 60, point: hit.point, direction: this.dir.clone(), source: p.source, weapon: p.kind === 'rocket' ? 'b40' : 'm79', explosive: false, zoneScale: 1 });
+          owner.applyDamage({
+            amount: 60,
+            point: hit.point,
+            direction: this.dir.clone(),
+            source: p.source,
+            weapon: p.kind === 'rocket' ? 'b40' : 'm79',
+            explosive: false,
+            zoneScale: 1,
+            team: p.team,
+            origin: p.origin,
+            attacker: p.attacker,
+          });
         }
         p.dud = true;
         p.spin = 12;
@@ -293,8 +325,9 @@ export class Projectiles {
     if (onWater) pos.y = Math.max(pos.y, surface);
     const radius = p.def.blastRadius * (p.inWater && surface - p.pos.y > 0.5 ? 0.6 : 1);
     this.effects.explosion(pos, radius, onWater);
-    this.damage.explosion(pos, radius, p.def.blastDamage, p.source);
-    this.events.emit('explosion', { position: pos.clone(), radius, byPlayer: p.source === 'player' });
+    const weapon = p.kind === 'rocket' ? 'b40' : p.kind === 'gl' ? 'm79' : p.kind === 'stick' ? 'stick' : 'grenade';
+    this.damage.explosion(pos, radius, p.def.blastDamage, p.source, { team: p.team, origin: p.origin, attacker: p.attacker, weapon });
+    this.events.emit('explosion', { position: pos.clone(), radius, byPlayer: p.source === 'player', team: p.team });
     this.onExplosion?.(pos, radius);
     this.remove(i);
   }

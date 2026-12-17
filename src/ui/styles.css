@@ -647,6 +647,7 @@ body {
 
 .menu-screen.show {
   display: flex;
+  overflow-y: auto;
   animation: menu-in 0.35s ease;
 }
 
@@ -661,13 +662,30 @@ body {
 }
 
 .menu-main {
-  align-items: center;
+  align-items: flex-start;
   background: linear-gradient(90deg, rgb(8 10 6 / 88%) 0%, rgb(8 10 6 / 62%) 42%, rgb(8 10 6 / 0%) 75%);
 }
 
 .menu-col {
   width: min(540px, 90vw);
-  margin-left: clamp(24px, 7vw, 120px);
+  margin: auto 0 auto clamp(24px, 7vw, 120px);
+  padding: 20px 0;
+}
+
+/* Short windows: a more compact main menu (auto margins keep it scrollable instead of clipped). */
+@media (max-height: 680px) {
+  .menu-main .menu-title {
+    font-size: 46px;
+  }
+
+  .menu-main .menu-sub {
+    margin-bottom: 14px;
+  }
+
+  .menu-main .menu-briefing {
+    margin-bottom: 14px;
+    font-size: 13px;
+  }
 }
 
 .menu-title {
@@ -971,4 +989,409 @@ body {
 .objhud.cinematic .compass,
 .objhud.cinematic .obj-banner {
   display: none;
+}
+
+/* ------------------------------------------------------------------ War mode */
+
+.warhud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 22;
+  color: var(--paper);
+  text-shadow: 0 1px 2px rgb(0 0 0 / 85%);
+  --friend: #7fb6e6;
+  --foe: #e06a4c;
+}
+
+.war-top {
+  position: absolute;
+  top: 68px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.war-tickets {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: baseline;
+  column-gap: 8px;
+  min-width: 118px;
+}
+
+.war-tickets.nva {
+  text-align: right;
+}
+
+.war-tickets.nva .war-team {
+  order: 2;
+}
+
+.war-team {
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  color: var(--sand);
+}
+
+.war-ticket-value {
+  font-size: 20px;
+  font-weight: bold;
+}
+
+.war-tickets.low .war-ticket-value {
+  color: #e86a4a;
+}
+
+.war-ticket-track {
+  grid-column: 1 / span 2;
+  height: 3px;
+  margin-top: 3px;
+  background: rgb(0 0 0 / 45%);
+}
+
+.war-tickets.nva .war-ticket-track {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.war-ticket-bar {
+  height: 100%;
+  background: var(--foe);
+}
+
+.war-tickets.mine .war-ticket-bar {
+  background: var(--friend);
+}
+
+.war-points {
+  display: flex;
+  gap: 6px;
+}
+
+.war-chip {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  border: 1px solid rgb(216 199 154 / 55%);
+  background: rgb(10 12 8 / 55%);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+
+.war-chip.own-friend {
+  border-color: var(--friend);
+}
+
+.war-chip.own-foe {
+  border-color: var(--foe);
+}
+
+.war-chip.contested {
+  animation: war-blink 0.8s steps(2) infinite;
+}
+
+@keyframes war-blink {
+  50% {
+    border-color: #fff;
+  }
+}
+
+.war-chip-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgb(216 199 154 / 35%);
+}
+
+.war-chip-fill.friend {
+  background: rgb(127 182 230 / 55%);
+}
+
+.war-chip-fill.foe {
+  background: rgb(224 106 76 / 55%);
+}
+
+.war-chip-letter {
+  position: relative;
+  font-size: 15px;
+  font-weight: bold;
+}
+
+.war-marker {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: -14px 0 0 -14px;
+  width: 28px;
+  font-size: 11px;
+}
+
+.war-marker-letter {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgb(216 199 154 / 80%);
+  border-radius: 50%;
+  background: rgb(10 12 8 / 45%);
+  font-size: 13px;
+  font-weight: bold;
+}
+
+.war-marker.friend .war-marker-letter {
+  border-color: var(--friend);
+  color: var(--friend);
+}
+
+.war-marker.foe .war-marker-letter {
+  border-color: var(--foe);
+  color: var(--foe);
+}
+
+.war-marker.contested .war-marker-letter {
+  animation: war-blink 0.8s steps(2) infinite;
+}
+
+.war-marker-dist {
+  margin-top: 2px;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+
+.war-ally {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  margin-left: -6px;
+  border-left: 6px solid transparent;
+  border-right: 6px solid transparent;
+  border-top: 8px solid var(--friend);
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 80%));
+}
+
+.war-capture {
+  position: absolute;
+  left: 50%;
+  bottom: 170px;
+  transform: translateX(-50%);
+  width: 300px;
+  text-align: center;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.war-capture.show {
+  opacity: 1;
+}
+
+.war-capture-text {
+  font-size: 14px;
+  letter-spacing: 0.06em;
+}
+
+.war-capture.contested .war-capture-text {
+  color: #f0c060;
+}
+
+.war-capture-track {
+  margin-top: 5px;
+  height: 5px;
+  background: rgb(0 0 0 / 50%);
+  border: 1px solid rgb(216 199 154 / 35%);
+}
+
+.war-capture-fill {
+  height: 100%;
+  background: var(--sand);
+}
+
+.war-capture-fill.friend {
+  background: var(--friend);
+}
+
+.war-capture-fill.foe {
+  background: var(--foe);
+}
+
+.war-feed {
+  position: absolute;
+  top: 20px;
+  right: 26px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  font-size: 13px;
+}
+
+.war-feed-row {
+  display: flex;
+  gap: 7px;
+  padding: 2px 7px;
+  background: rgb(8 10 6 / 40%);
+}
+
+.war-feed-row.player {
+  background: rgb(216 199 154 / 22%);
+}
+
+.war-feed-name.friend {
+  color: var(--friend);
+}
+
+.war-feed-name.foe {
+  color: var(--foe);
+}
+
+.war-feed-weapon {
+  color: #b8b298;
+}
+
+.war-support {
+  position: absolute;
+  left: 28px;
+  bottom: 78px;
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  color: #c9c2a4;
+}
+
+.war-support.ready {
+  color: #f0d070;
+}
+
+.war-score {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  min-width: 420px;
+  padding: 18px 24px;
+  background: rgb(10 12 8 / 82%);
+  border: 1px solid rgb(216 199 154 / 35%);
+  display: none;
+}
+
+.war-score.show {
+  display: block;
+}
+
+.war-score-head {
+  font-size: 13px;
+  letter-spacing: 0.25em;
+  text-transform: uppercase;
+  color: var(--sand);
+  margin-bottom: 10px;
+}
+
+.war-score-row {
+  display: grid;
+  grid-template-columns: 1fr 80px 80px;
+  padding: 4px 0;
+  border-bottom: 1px solid rgb(216 199 154 / 15%);
+}
+
+.war-score-cell.c1,
+.war-score-cell.c2 {
+  text-align: right;
+}
+
+.war-score-cell.mine {
+  color: var(--friend);
+}
+
+.war-score-you {
+  margin-top: 12px;
+  font-size: 13px;
+  color: #c9c2a4;
+}
+
+.objhud.war .obj-banner {
+  top: 118px;
+}
+
+/* War menus: side selection, respawn and end screens. */
+
+.war-sides {
+  display: flex;
+  gap: 18px;
+  margin: 16px 0 8px;
+}
+
+.war-side {
+  flex: 1;
+  min-width: 250px;
+  padding: 16px 18px;
+  border: 1px solid rgb(216 199 154 / 35%);
+  background: rgb(10 12 8 / 55%);
+  font: inherit;
+  color: var(--paper);
+  text-align: left;
+  cursor: pointer;
+}
+
+.war-side:hover,
+.war-side:focus-visible {
+  border-color: var(--sand);
+  background: rgb(216 199 154 / 12%);
+  outline: none;
+}
+
+.war-side-name {
+  font-size: 20px;
+  letter-spacing: 0.08em;
+  color: var(--sand);
+}
+
+.war-side ul {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #d4ccb2;
+}
+
+.war-respawn {
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.war-respawn-card {
+  margin-bottom: 9vh;
+  text-align: center;
+}
+
+.war-respawn-killer {
+  font-size: 15px;
+  color: #e0a080;
+  margin-bottom: 6px;
+}
+
+.war-respawn-timer {
+  font-size: 14px;
+  letter-spacing: 0.1em;
+  color: var(--sand);
+  margin-bottom: 10px;
+}
+
+.war-respawn-options {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.war-respawn-options .menu-btn[disabled] {
+  opacity: 0.4;
+  cursor: default;
 }

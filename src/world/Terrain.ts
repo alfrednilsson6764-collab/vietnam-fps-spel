@@ -132,9 +132,11 @@ export class Terrain {
           const valley = smoothstep(w + 3, w + 95, d);
           h = lerp(bank + (h - bank) * 0.2, h, valley);
           h = Math.max(h, bank * (1 - valley) + h * valley);
-          if (d < w + 5) {
+          // Channel, then a bank that climbs continuously to the surrounding ground (no cut-off cliff,
+          // so soldiers can wade across and climb out).
+          if (d < w + 9) {
             const depth = this.river.depthAt(s, x, z);
-            const c = d < w ? wl - depth * (1 - (d / w) * (d / w)) : lerp(wl, bank, smoothstep(w, w + 5, d));
+            const c = d < w ? wl - depth * (1 - (d / w) * (d / w)) : lerp(wl, Math.max(h, bank), smoothstep(w, w + 9, d));
             h = c;
           }
         }
@@ -159,6 +161,30 @@ export class Terrain {
         // Slightly sunken, worn trails.
         h -= (1 - smoothstep(0.8, 2.6, trailD)) * 0.12;
         H[idx] = h;
+      }
+    }
+    this.carveFordRamp(H);
+  }
+
+  /**
+   * The paddy terraces end in a steep step above the river's east bank. At the ford a worn ramp
+   * leads up from the water so that soldiers (and the player) can wade across and climb out.
+   */
+  private carveFordRamp(H: Float32Array): void {
+    const x0 = -22;
+    const x1 = -6;
+    const g = (v: number): number => Math.round((v + HALF_WORLD) / CELL);
+    for (let z = 96; z <= 156; z += CELL) {
+      const wz = smoothstep(96, 106, z) * (1 - smoothstep(146, 156, z));
+      if (wz <= 0) continue;
+      const row = g(z) * GRID_VERTS;
+      const hb = H[row + g(x0)] as number;
+      const ht = H[row + g(x1)] as number;
+      for (let x = x0; x <= x1; x += CELL) {
+        const idx = row + g(x);
+        const h = H[idx] as number;
+        const ramp = lerp(hb, ht, smoothstep(x0, x1, x) * 0.5 + ((x - x0) / (x1 - x0)) * 0.5);
+        H[idx] = lerp(h, Math.min(h, ramp), wz);
       }
     }
   }
@@ -494,7 +520,7 @@ export class Terrain {
     // Invisible walls at the map border.
     const wall = (x: number, z: number, hx: number, hz: number): void => {
       physics.addCollider(
-        RAPIER.ColliderDesc.cuboid(hx, 200, hz).setTranslation(x, 0, z).setCollisionGroups(groups(Group.WORLD, Group.PLAYER | Group.ENEMY)),
+        RAPIER.ColliderDesc.cuboid(hx, 200, hz).setTranslation(x, 0, z).setCollisionGroups(groups(Group.WORLD, Group.PLAYER | Group.ENEMY | Group.US)),
         { surface: 'dirt' },
       );
     };

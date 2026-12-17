@@ -28,6 +28,8 @@ export interface ObjectiveView {
   detail: string;
   /** World position of the objective marker, or null. */
   marker: Vector3 | null;
+  /** Replaces the "objective n/m" label (war mode). */
+  label?: string;
 }
 
 /**
@@ -113,7 +115,7 @@ export class ObjectiveHud {
   update(dt: number, camera: Camera, view: ObjectiveView | null): void {
     // Objective panel.
     if (view) {
-      this.set(this.label, 'label', `Mål ${Math.min(view.index + 1, view.count)}/${view.count}`);
+      this.set(this.label, 'label', view.label ?? `Mål ${Math.min(view.index + 1, view.count)}/${view.count}`);
       this.set(this.title, 'title', view.title);
       this.set(this.detail, 'detail', view.detail);
     }

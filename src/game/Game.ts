@@ -8,6 +8,7 @@ import { DIFFICULTY } from '../ai/EnemyTypes';
 import { Navigation } from '../ai/navigation/Navigation';
 import { collectNavSource } from '../ai/navigation/NavSource';
 import { DamageSystem } from '../combat/Damage';
+import { enemyOf, TEAM_NAME, type Team } from '../combat/Teams';
 import { EventBus } from '../core/EventBus';
 import type { GameEvents } from '../core/GameEvents';
 import { Input } from '../core/Input';
@@ -26,6 +27,7 @@ import { Hud } from '../ui/Hud';
 import { LoadingScreen } from '../ui/LoadingScreen';
 import { Menus } from '../ui/Menus';
 import { ObjectiveHud } from '../ui/ObjectiveHud';
+import { WarHud } from '../ui/WarHud';
 import { Pickups } from '../weapons/Pickups';
 import { Projectiles } from '../weapons/Projectiles';
 import { Viewmodel } from '../weapons/Viewmodel';
@@ -36,12 +38,17 @@ import { Helicopter } from '../world/Helicopter';
 import { POI } from '../world/Layout';
 import { World } from '../world/World';
 import { INSERTION_PAD, INSERTION_YAW, Mission } from './Mission';
+import { FACTIONS, WAR_BASES, WAR_POINTS, WEAPON_SHORT } from './war/WarConfig';
+import { WarMode } from './war/WarMode';
 
 /**
  * `menu`: main menu over a slow camera orbit of the LZ. `playing` / `paused`. `dead`: death screen
  * buttons. `extracting`: the closing flight in the helicopter. `won`: debrief screen.
  */
-export type GameState = 'loading' | 'menu' | 'playing' | 'paused' | 'dead' | 'extracting' | 'won';
+export type GameState = 'loading' | 'menu' | 'playing' | 'paused' | 'dead' | 'extracting' | 'won' | 'over';
+
+/** `campaign`: the story mission. `war`: war mode (player and AI soldiers against AI soldiers). */
+export type GameMode = 'campaign' | 'war';
 
 /** Seconds of the death overlay before the buttons appear. */
 const DEATH_DELAY = 2.8;
@@ -82,6 +89,9 @@ export class Game {
   private mission!: Mission;
   private objectives!: ObjectiveHud;
   private menus!: Menus;
+  private war!: WarMode;
+  private warHud!: WarHud;
+  mode: GameMode = 'campaign';
   private fade!: HTMLElement;
   private sound!: GameAudio;
   /** Counts down from DEATH_DELAY after dying. */
@@ -116,6 +126,7 @@ export class Game {
       this.viewCamera.aspect = w / h;
       this.viewCamera.updateProjectionMatrix();
       this.post?.setSize(w, h);
+      this.warHud?.setSize(w, h);
     });
     this.renderer.resize();
     this.input = new Input(this.renderer.canvas);
@@ -232,6 +243,9 @@ export class Game {
       cachePos(POI.riverCrossing.x - 14, POI.riverCrossing.z + 12, 1.2),
       cachePos(POI.paddies.x - 30, POI.paddies.z + 34, -0.6),
       ...world.village.ammoCaches.map((p, i) => cachePos(p.x, p.z, i * 1.7)),
+      // War mode bases.
+      cachePos(WAR_BASES.us.x + 7, WAR_BASES.us.z - 3, 0.3),
+      cachePos(WAR_BASES.nva.x - 6, WAR_BASES.nva.z + 4, 2.1),
     ];
     const crateMat = world.sharedMaterials.get('crate') as Material;
     this.pickups = new Pickups(caches, crateMat, world.patcher, this.events);
@@ -254,7 +268,12 @@ export class Game {
     const source = collectNavSource(this.physics, { heights: world.terrain.heights, waterDepth: (x, z) => world.waterDepth(x, z) });
     // Cover is extracted before the source buffers move to the navigation worker.
     const cover = CoverIndex.build(source.obstacles, world.village.cover);
-    const interest = [...Object.values(POI), ...spawns.flatMap((s) => s.members.map((m) => ({ x: m.position.x, z: m.position.z })))];
+    const interest = [
+      ...Object.values(POI),
+      ...WAR_POINTS,
+      ...Object.values(WAR_BASES),
+      ...spawns.flatMap((s) => s.members.map((m) => ({ x: m.position.x, z: m.position.z }))),
+    ];
     this.nav = await Navigation.create(source, interest);
 
     const difficulty = DIFFICULTY[this.settings.values.difficulty];
@@ -279,6 +298,8 @@ export class Game {
     });
     for (const s of spawns) this.enemies.spawnSquad(s);
     this.scene.add(this.enemies.renderer.root);
+    // Soldiers' grenade launchers and rockets (war mode) go through the projectile system.
+    this.enemies.gunner.launcher = (def, pos, vel, shooter) => this.projectiles.launch(def, pos, vel, 'enemy', shooter.team, shooter.name);
 
     this.player.onStep = (step) =>
       events.emit('footstep', { position: step.position, surface: step.surface, intensity: step.intensity, byPlayer: true });
@@ -292,7 +313,8 @@ export class Game {
     });
     events.on('nearMiss', (n) => this.playerCamera.addShake(0.06 + 0.1 * (1 - n.distance / 2.5)));
     events.on('playerDied', () => {
-      this.deathTimer = DEATH_DELAY;
+      if (this.mode === 'war') this.war.playerDied(this.health.lastHit);
+      this.deathTimer = this.mode === 'war' ? 1.6 : DEATH_DELAY;
       this.objectives?.setVisible(false);
       this.player.trySetStance('prone');
       this.player.enabled = false;
@@ -338,6 +360,21 @@ export class Game {
     });
     this.mission.onBoarded = () => this.startExtraction();
     this.objectives = new ObjectiveHud(this.container, this.events);
+    this.war = new WarMode({
+      enemies: this.enemies,
+      nav: this.nav,
+      events: this.events,
+      damage: this.damage,
+      effects: this.effects,
+      patcher: world.patcher,
+      parent: this.scene,
+      heightAt: (x, z) => world.heightAt(x, z),
+      waterSurfaceAt: (x, z) => world.water.surfaceAt(x, z),
+      onExplosion: (pos, radius) => this.projectiles.onExplosion?.(pos, radius),
+    });
+    this.war.onEnd = (winner) => this.endWar(winner);
+    this.warHud = new WarHud(this.container, this.war.points);
+    this.warHud.setSize(this.renderer.width, this.renderer.height);
     this.fade = document.createElement('div');
     this.fade.className = 'fade';
     this.container.appendChild(this.fade);
@@ -347,6 +384,8 @@ export class Game {
       checkpoint: () => this.respawn(),
       restart: () => window.location.reload(),
       mainMenu: () => window.location.reload(),
+      war: (team) => void this.startWar(team),
+      warRespawn: (id) => this.warRespawn(id),
     });
     this.settings.onChange((v, changed) => this.applySettings(v, changed));
   }
@@ -411,6 +450,110 @@ export class Game {
     this.state = 'playing';
     this.mission.start(this.player.position, this.playerCamera.yaw);
     if (!this.unlocked) await this.input.lock();
+  }
+
+  /** Starts war mode on `team` from the main menu. */
+  private async startWar(team: Team): Promise<void> {
+    if (this.state !== 'menu') return;
+    this.mode = 'war';
+    this.sound.resume();
+    this.menus.show('none');
+    this.war.start(team);
+    this.weapons.setLoadout(team);
+    this.health.team = team;
+    this.projectiles.playerTeam = team;
+    // The insertion helicopter has no part in the battle.
+    this.helicopter.hide();
+    this.objectives.root.classList.add('war');
+    this.setHudVisible(true);
+    this.warHud.setVisible(true);
+    this.placePlayerAt('base');
+    this.events.emit('radio', {
+      speaker: team === 'us' ? 'Kompanichefen' : 'Politruken',
+      text: team === 'us' ? 'Alla grupper: ta vadstället och risfälten. Artilleriet står till ert förfogande.' : 'Kamrater: driv ut amerikanerna ur dalen. Tunnlarna för er tillbaka till fronten.',
+      duration: 5,
+    });
+    this.state = 'playing';
+    if (!this.unlocked) await this.input.lock();
+  }
+
+  /** Puts the player at a war mode spawn point with full health and ammunition. */
+  private placePlayerAt(id: string): void {
+    const options = this.war.spawnOptions(this.war.playerTeam);
+    const option = options.find((o) => o.id === id) ?? (options[0] as (typeof options)[number]);
+    const spawn = this.war.playerSpawn(option);
+    this.player.teleport(spawn.position.setY(this.world.heightAt(spawn.position.x, spawn.position.z) + 0.1));
+    this.player.enabled = true;
+    this.player.trySetStance('stand');
+    this.playerCamera.yaw = spawn.yaw;
+    this.playerCamera.pitch = 0;
+    this.health.reset();
+    this.health.invulnerable = true;
+    this.spawnProtect = 2.5;
+    this.weapons.restock();
+  }
+
+  /** War mode: back into the fight after dying. */
+  private warRespawn(id: string): void {
+    if (this.state !== 'dead' || this.mode !== 'war' || this.war.playerRespawnIn > 0 || this.war.winner) return;
+    this.sound.resume();
+    this.placePlayerAt(id);
+    this.viewScene.visible = true;
+    this.hud.root.classList.remove('dead');
+    this.objectives.setVisible(true);
+    this.warHud.setVisible(true);
+    this.menus.show('none');
+    this.fadeFlash();
+    this.state = 'playing';
+    if (!this.unlocked) void this.input.lock();
+  }
+
+  private endWar(winner: Team): void {
+    if (this.state === 'over') return;
+    const won = winner === this.war.playerTeam;
+    this.state = 'over';
+    this.input.unlock();
+    this.warHud.setVisible(false);
+    this.objectives.setVisible(false);
+    this.hud.setVisible(false);
+    this.damageUi.setVisible(false);
+    const w = this.war;
+    const mine = w.playerTeam;
+    const sub = won
+      ? `${TEAM_NAME[enemyOf(mine)]}s förstärkningar tog slut.`
+      : `${TEAM_NAME[mine]}s förstärkningar tog slut.`;
+    const held = w.points.filter((p) => p.owner === mine).length;
+    this.menus.showWarEnd(won, sub, [
+      ['Din sida', TEAM_NAME[mine]],
+      ['Förstärkningar kvar', `${Math.ceil(w.tickets[mine])} mot ${Math.ceil(w.tickets[enemyOf(mine)])}`],
+      ['Punkter vid slutet', `${held} av ${w.points.length}`],
+      ['Du nedkämpade', String(w.playerKills)],
+      ['Du stupade', String(w.playerDeaths)],
+      ['Dina erövringar', String(w.playerCaptures)],
+      ['Svårighetsgrad', { easy: 'Lätt', normal: 'Normal', hard: 'Svår' }[this.settings.values.difficulty]],
+    ]);
+  }
+
+  /** V in war mode: an artillery mission where the player is looking. */
+  private callArtillery(): void {
+    const w = this.war;
+    if (!w.playerHasArtillery) {
+      this.hud.showToast('Nordvietnam har inget artilleri – använd tunnlarna');
+      return;
+    }
+    if (w.artilleryIn > 0) {
+      this.hud.showToast(`Artilleriet laddar · ${Math.ceil(w.artilleryIn)} s`);
+      return;
+    }
+    this.camera.getWorldDirection(this.tmpV);
+    const hit = this.physics.raycast(this.camera.position, this.tmpV, 600, groups(Group.PLAYER, Group.WORLD), this.player.collider);
+    if (!hit || hit.distance < 25) {
+      this.hud.showToast(hit ? 'För nära – sikta längre bort' : 'Inget mål – sikta på marken');
+      return;
+    }
+    if (w.callArtillery(hit.point, true)) {
+      this.events.emit('radio', { speaker: 'Eldledning', text: `Uppfattat, eld mot ${Math.round(hit.distance)} meter. Granater på väg – ta skydd!`, duration: 3.5 });
+    }
   }
 
   private pause(): void {
@@ -514,6 +657,12 @@ export class Game {
     void this.startMission();
   }
 
+  /** Test hook: start war mode without pointer lock (`?autoplay&war=us|nva`). */
+  playWarUnlocked(team: Team): void {
+    this.unlocked = true;
+    void this.startWar(team);
+  }
+
   /** Test hook: teleports the player and sets the view direction. */
   debugTeleport(x: number, z: number, yaw: number, pitch = 0): void {
     const y = this.world.heightAt(x, z) + 0.2;
@@ -588,6 +737,16 @@ export class Game {
       enemies: this.enemies.stats,
       nav: { built: this.nav.builtTiles, total: this.nav.totalTiles, ms: Math.round(this.nav.buildMs), errors: this.nav.errors },
       state: this.state,
+      mode: this.mode,
+      war: this.mode === 'war'
+        ? {
+            tickets: { ...this.war.tickets },
+            points: this.war.points.map((q) => `${q.def.id}:${q.owner ?? '-'}:${q.control.toFixed(2)}:${q.count.us}/${q.count.nva}`),
+            alive: { us: this.war.aliveCount('us'), nva: this.war.aliveCount('nva') },
+            kills: { ...this.war.kills },
+            orders: [...this.war.squads.us, ...this.war.squads.nva].map((sq) => `${sq.team}:${sq.name}:${sq.objective ?? '-'}:${sq.aliveCount}`),
+          }
+        : null,
       mission: { stage: this.mission.stage, detail: this.mission.detail, ...this.mission.stats },
       heli: { phase: this.helicopter.phase, y: Math.round(this.helicopter.position.y), alt: Math.round(this.helicopter.altitude) },
     };
@@ -626,7 +785,9 @@ export class Game {
     this.time += dt;
     const playing = this.state === 'playing';
     const extracting = this.state === 'extracting';
-    const running = playing || extracting;
+    const war = this.mode === 'war';
+    // In war mode the battle goes on while the player waits to rejoin.
+    const running = playing || extracting || (war && this.state === 'dead');
 
     if (this.input.wasPressed('debug')) {
       this.debug.setVisible(!this.debug.visible);
@@ -640,7 +801,11 @@ export class Game {
     this.playerCamera.update(dt, this.input, this.player, (playing && alive) || extracting);
     const simDt = running ? dt : 0;
     this.helicopter.update(this.state === 'paused' ? 0 : dt, (p) => this.effects.smoke.spawn(p));
-    if (running) this.mission.update(simDt, this.player.position, this.playerCamera.yaw, alive && playing);
+    if (running && !war) this.mission.update(simDt, this.player.position, this.playerCamera.yaw, alive && playing);
+    if (war) {
+      this.war.update(simDt, alive && playing ? this.player.position : null);
+      if (playing && alive && this.input.wasPressed('support')) this.callArtillery();
+    }
     this.updateStateTimers(dt);
     this.placeSpecialCamera();
     if (this.freeCam) {
@@ -673,7 +838,8 @@ export class Game {
     this.hud.update(dt, this.weapons.hud, this.camera.fov, this.renderer.height, this.pickups.prompt);
     this.damageUi.update(dt, this.camera, this.health.health, this.health.max, this.health.alive);
     const m = this.mission;
-    this.objectives.update(dt, this.camera, m.started ? { index: m.index, count: m.count, title: m.title, detail: m.detail, marker: m.hasMarker ? m.marker : null } : null);
+    if (war) this.updateWarHud(dt);
+    else this.objectives.update(dt, this.camera, m.started ? { index: m.index, count: m.count, title: m.title, detail: m.detail, marker: m.hasMarker ? m.marker : null } : null);
     this.sound.update(dt, {
       camera: this.camera,
       state: this.state,
@@ -685,6 +851,55 @@ export class Game {
     this.input.endFrame();
   }
 
+  /** War HUD, plus the objective panel and compass pointing at the nearest point to take. */
+  private updateWarHud(dt: number): void {
+    const w = this.war;
+    const mine = w.playerTeam;
+    const p = this.player.position;
+    const target = w.pointsFrom(mine).find((q) => q.owner !== mine) ?? null;
+    let nearest = target;
+    if (target) {
+      // The nearest point that is not ours (a flank may be closer than the front).
+      let best = Infinity;
+      for (const q of w.points) {
+        if (q.owner === mine) continue;
+        const d = q.position.distanceTo(p);
+        if (d < best) {
+          best = d;
+          nearest = q;
+        }
+      }
+    }
+    const held = w.points.filter((q) => q.owner === mine).length;
+    const goal = nearest ?? w.points.find((q) => q.threatened(mine)) ?? null;
+    this.objectives.update(dt, this.camera, {
+      index: 0,
+      count: 1,
+      label: `Krigsläge · ${TEAM_NAME[mine]}`,
+      title: nearest ? `Ta ${nearest.def.id} · ${nearest.def.name}` : 'Håll alla punkter',
+      detail: `Ni håller ${held} av ${w.points.length} punkter`,
+      marker: goal ? goal.position : null,
+    });
+    const allies = w.allies();
+    this.warHud.update(this.camera, {
+      playerTeam: mine,
+      tickets: w.tickets,
+      maxTickets: { us: FACTIONS.us.tickets, nva: FACTIONS.nva.tickets },
+      points: w.points,
+      at: w.playerAt,
+      feed: w.feed,
+      time: w.time,
+      artilleryIn: w.playerHasArtillery ? w.artilleryIn : null,
+      alive: { us: w.aliveCount('us'), nva: w.aliveCount('nva') },
+      kills: w.kills,
+      playerKills: w.playerKills,
+      playerDeaths: w.playerDeaths,
+      playerCaptures: w.playerCaptures,
+      allies: allies.map((a) => a.position),
+      scoreboard: this.input.isDown('scoreboard') && this.state === 'playing',
+    });
+  }
+
   /** Death screen delay, spawn protection and the extraction flight's timeline. */
   private updateStateTimers(dt: number): void {
     if (this.state === 'playing' && !this.health.alive) {
@@ -692,9 +907,11 @@ export class Game {
       if (this.deathTimer <= 0) {
         this.state = 'dead';
         this.input.unlock();
-        this.menus.show('death');
+        if (this.mode === 'war') this.showWarRespawn();
+        else this.menus.show('death');
       }
     }
+    if (this.state === 'dead' && this.mode === 'war') this.menus.updateWarRespawn(this.war.playerRespawnIn);
     if (this.spawnProtect > 0) {
       this.spawnProtect -= dt;
       if (this.spawnProtect <= 0 && this.state === 'playing') this.health.invulnerable = false;
@@ -704,6 +921,17 @@ export class Game {
       if (this.extractTime > EXTRACT_FADE) this.fade.classList.add('on');
       if (this.extractTime > EXTRACT_END) this.finishExtraction();
     }
+  }
+
+  private showWarRespawn(): void {
+    const hit = this.health.lastHit;
+    let killer = 'Du stupade.';
+    if (hit?.source === 'player') killer = 'Du dödade dig själv.';
+    else if (hit?.attacker) killer = `Dödad av ${hit.attacker} (${WEAPON_SHORT[hit.weapon] ?? hit.weapon}).`;
+    this.warHud.setVisible(false);
+    this.objectives.setVisible(false);
+    const options = this.war.spawnOptions(this.war.playerTeam);
+    this.menus.showWarRespawn(killer, options.map((o) => ({ id: o.id, name: o.name })));
   }
 
   /** Menu backdrop orbit around the parked helicopter, or the seat in the helicopter's door. */

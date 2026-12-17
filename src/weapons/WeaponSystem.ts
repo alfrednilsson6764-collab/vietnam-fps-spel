@@ -1,5 +1,6 @@
 import { Color, type PerspectiveCamera, Quaternion, Vector3 } from 'three';
 import { isDamageable } from '../combat/Damage';
+import { enemyOf, TEAM_GROUP } from '../combat/Teams';
 import type { EventBus } from '../core/EventBus';
 import type { GameEvents } from '../core/GameEvents';
 import type { Input } from '../core/Input';
@@ -130,7 +131,8 @@ export class WeaponSystem {
   private readonly tmp2 = new Vector3();
   private readonly muzzleWorld = new Vector3();
   private readonly q = new Quaternion();
-  private readonly hitFilter = groups(Group.PROJECTILE, Group.WORLD | Group.ENEMY);
+  /** Rounds hit the world and the other side's soldiers (allies are passed through). */
+  private hitFilter = groups(Group.PROJECTILE, Group.WORLD | Group.ENEMY);
   private readonly wallFilter = groups(Group.PLAYER, Group.WORLD);
 
   constructor(private readonly d: WeaponSystemDeps) {
@@ -154,6 +156,7 @@ export class WeaponSystem {
   /** Equips one side's weapons with full starting ammunition. */
   setLoadout(faction: Faction): void {
     this.loadout = LOADOUTS[faction];
+    this.hitFilter = groups(Group.PROJECTILE, Group.WORLD | TEAM_GROUP[enemyOf(faction)]);
     for (const s of Object.values(this.slots) as Slot[]) {
       s.owned = this.loadout.slots.includes(s.def.id) || this.loadout.grenade === s.def.id;
       s.mag = s.def.kind === 'thrown' ? 0 : s.def.magazine;

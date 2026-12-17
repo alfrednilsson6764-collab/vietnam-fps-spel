@@ -210,6 +210,21 @@ export class SoundBank {
       mix(out, this.burst(2.5, rng, 'lowpass', 160, 0.7, 0.05, 0.6), 0.7, Math.floor(0.7 * sr));
       this.add('distant_boom', fadeEdges(normalize(out, 0.9), sr, 0.01, 0.5));
     }
+    // Incoming artillery shell: a falling whistle with a little air noise, growing louder.
+    for (let v = 0; v < 2; v++) {
+      const rng = this.rng();
+      const dur = 1.25;
+      const f0 = rng.range(1500, 1800);
+      const f1 = rng.range(520, 640);
+      let ph = 0;
+      const out = render(dur, sr, (t) => {
+        const k = t / dur;
+        ph += (2 * Math.PI * (f0 + (f1 - f0) * k * k)) / sr;
+        return Math.sin(ph) * (0.15 + 0.85 * k * k) * (1 - Math.max(0, (t - dur + 0.04) / 0.04));
+      });
+      mix(out, this.burst(dur, rng, 'bandpass', (t) => 2400 - 1400 * (t / dur), 1.5, dur * 0.8, 0.05), 0.25);
+      this.add('incoming', fadeEdges(normalize(out, 0.8), sr, 0.05, 0.01));
+    }
   }
 
   private makeImpacts(): void {
